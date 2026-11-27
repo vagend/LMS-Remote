@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<extension>
+	<id>5c1f8a3e-6b2d-4f7a-9e41-2d8c0b7a9f13</id>
+	<name>HomeRemote</name>
+	<module>Plugins::HomeRemote::Plugin</module>
+	<version>1.0.0</version>
+	<description>A simple phone remote for the whole house: all rooms on one screen, grouping, your music and Spotify.</description>
+	<creator>Home</creator>
+	<category>tools</category>
+	<defaultState>enabled</defaultState>
+	<type>2</type>
+	<targetApplication>
+		<id>Lyrion Music Server</id>
+		<minVersion>8.0</minVersion>
+		<maxVersion>*</maxVersion>
+	</targetApplication>
+</extension>

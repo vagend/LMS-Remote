@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    LMS repository file for the Home Music remote (HomeRemote).
+    Add this file's raw address in LMS: Settings > Manage Plugins > Additional Repositories
+      https://raw.githubusercontent.com/vagend/LMS-Remote/main/repo.xml
+    When releasing: update version, url and sha (SHA-1 of the zip).
+-->
+<extensions>
+    <details>
+        <title lang="EN">Home Music Remote</title>
+    </details>
+    <plugins>
+        <plugin
+            name="HomeRemote"
+            version="1.0.0"
+            target="unix|mac|windows"
+            minTarget="8.0"
+            maxTarget="*"
+            sha="8dd1cdaf791d7f5131044b600f41500b9855150a"
+            url="https://raw.githubusercontent.com/vagend/LMS-Remote/main/HomeRemote-1.0.0.zip"
+            category="tools"
+            creator="Home"
+        >
+            <title lang="EN">Home Music Remote</title>
+            <desc lang="EN">Phone remote: all rooms on one screen, grouping, your music and Spotify. Open http://(your LMS):9000/plugins/HomeRemote/index.html</desc>
+            <link>https://github.com/vagend/LMS-Remote</link>
+        </plugin>
+    </plugins>
+</extensions>

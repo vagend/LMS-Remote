@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Home Music">
+<meta name="theme-color" content="#121418">
+<title>Home Music</title>
+<link rel="stylesheet" href="remote.css?v=1.0.0">
+</head>
+<body>
+<header class="top">
+  <h1>Home Music</h1>
+  <button id="roomChip" class="chip" type="button" aria-label="Choose room for music">Room: <span id="roomChipName">-</span></button>
+</header>
+
+<main>
+  <section id="view-rooms" class="view active" aria-label="Rooms">
+    <div id="rooms"></div>
+    <p id="roomsEmpty" class="empty" hidden>No rooms are connected. Check that the Pis are powered on.</p>
+  </section>
+
+  <section id="view-music" class="view" aria-label="My music">
+    <form id="musicSearch" class="search" autocomplete="off">
+      <input id="musicQuery" type="search" placeholder="Search artists, albums, songs" enterkeyhint="search">
+    </form>
+    <div id="musicBody"></div>
+  </section>
+
+  <section id="view-spotify" class="view" aria-label="Spotify">
+    <div id="spotifyBar" class="crumbs"></div>
+    <div id="spotifyBody"></div>
+  </section>
+</main>
+
+<nav class="tabs" aria-label="Sections">
+  <button type="button" data-view="rooms" class="active">Rooms</button>
+  <button type="button" data-view="music">My Music</button>
+  <button type="button" data-view="spotify">Spotify</button>
+</nav>
+
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="sheet-head">
+      <h2 id="sheetTitle"></h2>
+      <button type="button" class="icon" id="sheetClose" aria-label="Close">&#x2715;</button>
+    </div>
+    <div id="sheetBody"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="remote.js?v=1.0.0"></script>
+</body>
+</html>
