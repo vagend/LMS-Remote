@@ -9,12 +9,17 @@
 <meta name="apple-mobile-web-app-title" content="Home Music">
 <meta name="theme-color" content="#121418">
 <title>Home Music</title>
-<link rel="stylesheet" href="remote.css?v=1.0.1">
+<link rel="apple-touch-icon" href="icon-180.png?v=1.1.0">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=1.1.0">
+<link rel="stylesheet" href="remote.css?v=1.1.0">
 </head>
 <body>
 <header class="top">
   <h1>Home Music</h1>
-  <button id="roomChip" class="chip" type="button" aria-label="Choose room for music">Room: <span id="roomChipName">-</span></button>
+  <div class="top-actions">
+    <button id="compactBtn" class="chip" type="button" aria-pressed="false">Compact</button>
+    <button id="roomChip" class="chip" type="button" aria-label="Choose room for music"><span id="roomChipName">-</span></button>
+  </div>
 </header>
 
 <main>
@@ -25,9 +30,15 @@
 
   <section id="view-music" class="view" aria-label="My music">
     <form id="musicSearch" class="search" autocomplete="off">
-      <input id="musicQuery" type="search" placeholder="Search artists, albums, songs" enterkeyhint="search">
+      <input id="musicQuery" type="search" placeholder="Search your music: artists, albums, songs" enterkeyhint="search">
     </form>
+    <div id="musicModes" class="segmented" role="tablist">
+      <button type="button" data-mode="artists" class="active">Artists</button>
+      <button type="button" data-mode="albums">Albums</button>
+      <button type="button" data-mode="playlists">Playlists</button>
+    </div>
     <div id="musicBody"></div>
+    <nav id="letters" class="letters" hidden aria-label="Jump to letter"></nav>
   </section>
 
   <section id="view-spotify" class="view" aria-label="Spotify">
@@ -54,6 +65,6 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="remote.js?v=1.0.1"></script>
+<script src="remote.js?v=1.1.0"></script>
 </body>
 </html>
