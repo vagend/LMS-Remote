@@ -9,21 +9,25 @@
 <meta name="apple-mobile-web-app-title" content="Home Music">
 <meta name="theme-color" content="#121418">
 <title>Home Music</title>
-<link rel="apple-touch-icon" href="icon-180.png?v=1.1.0">
-<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=1.1.0">
-<link rel="stylesheet" href="remote.css?v=1.1.0">
+<link rel="apple-touch-icon" href="icon-180.png?v=1.2.0">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=1.2.0">
+<link rel="stylesheet" href="remote.css?v=1.2.0">
 </head>
 <body>
 <header class="top">
   <h1>Home Music</h1>
   <div class="top-actions">
-    <button id="compactBtn" class="chip" type="button" aria-pressed="false">Compact</button>
+    <button id="settingsBtn" class="chip" type="button" aria-label="House settings">&#x2699;&#xFE0E; Settings</button>
     <button id="roomChip" class="chip" type="button" aria-label="Choose room for music"><span id="roomChipName">-</span></button>
   </div>
 </header>
 
 <main>
   <section id="view-rooms" class="view active" aria-label="Rooms">
+    <div class="rooms-bar">
+      <span id="keepGoingNote" class="now"></span>
+      <button id="compactBtn" class="chip" type="button" aria-pressed="false">Compact view</button>
+    </div>
     <div id="rooms"></div>
     <p id="roomsEmpty" class="empty" hidden>No rooms are connected. Check that the Pis are powered on.</p>
   </section>
@@ -65,6 +69,6 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="remote.js?v=1.1.0"></script>
+<script src="remote.js?v=1.2.0"></script>
 </body>
 </html>

@@ -1,13 +1,16 @@
-/* Home Music remote for Lyrion Music Server (version 1.1.0).
+/* Home Music remote for Lyrion Music Server (version 1.2.0).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js).
  * Commands used (checked against the LMS and Spotty source): serverstatus, status, pause, play,
  * playlist index, playlist shuffle, mixer volume, sync, artists, albums, titles, playlistcontrol,
- * playlists, favorites items/playlist, spotty items/playlist.
+ * playlists, favorites items/playlist, spotty items/playlist,
+ * dontstopthemusicsetting, playerpref plugin.dontstopthemusic:provider, pref plugin.homeremote:keepgoing.
  */
 (function () {
   'use strict';
 
   var POLL_MS = 2500;
+  var KEEP_CHECK_MS = 30000;              // how often rooms are checked against the house setting
+  var HOUSE_PREF = 'plugin.homeremote:keepgoing'; // stored on the LMS server, shared by every phone
   var BIG = 10000; // fetch whole lists (artists, albums) in one go; LMS handles this fine for ~20k-track libraries
 
   // Spotify menu entries we hide: you only want music.
@@ -23,7 +26,8 @@
     compact: false, expanded: {},
     view: 'rooms',
     musicMode: 'artists', musicStack: [], cache: {},
-    spotifyPath: []
+    spotifyPath: [],
+    keep: { value: null, label: '', lastCheck: 0 }   // house-wide "keep the music going" setting
   };
 
   var $ = function (id) { return document.getElementById(id); };
@@ -221,6 +225,83 @@
       Promise.all(jobs).then(function () { setTimeout(refresh, 500); })
         .catch(function (e) { toast('Could not change rooms: ' + e.message, true); });
     };
+  }
+
+  // ---- House setting: keep the music going ---------------------------------
+  // LMS's "Don't Stop The Music" is a per-room setting. The remote keeps one house-wide choice
+  // on the server and applies it to every room, including rooms added later.
+
+  function keepOptions() {
+    var any = state.current || (state.players[0] && state.players[0].id);
+    if (!any) { return Promise.resolve([]); }
+    return rpc(any, ['dontstopthemusicsetting']).then(function (r) {
+      return (r.item_loop || []).map(function (it) {
+        var cmd = it.actions && it.actions['do'] && it.actions['do'].cmd;
+        return { value: cmd ? String(cmd[2]) : '0', label: it.text };
+      });
+    });
+  }
+
+  function loadKeepSetting() {
+    return rpc('', ['pref', HOUSE_PREF, '?']).then(function (r) {
+      var v = r._p2;
+      state.keep.value = (v === undefined || v === null || v === '') ? null : String(v);
+      if (state.keep.value === null) { renderKeepNote(); return; }
+      return keepOptions().then(function (opts) {
+        var o = opts.filter(function (x) { return x.value === state.keep.value; })[0];
+        state.keep.label = o ? o.label : '';
+        renderKeepNote();
+      });
+    }).catch(function () { /* setting is optional */ });
+  }
+
+  function renderKeepNote() {
+    var el = $('keepGoingNote');
+    if (state.keep.value === null) { el.textContent = ''; return; }
+    el.textContent = state.keep.value === '0' ? 'Keep the music going: off' : 'Keep the music going: ' + (state.keep.label || 'on');
+  }
+
+  // Make every connected room match the house setting.
+  function enforceKeep(force) {
+    if (state.keep.value === null) { return Promise.resolve(); }
+    if (!force && Date.now() - state.keep.lastCheck < KEEP_CHECK_MS) { return Promise.resolve(); }
+    state.keep.lastCheck = Date.now();
+    var want = state.keep.value;
+    return Promise.all(state.players.map(function (p) {
+      return rpc(p.id, ['playerpref', 'plugin.dontstopthemusic:provider', '?']).then(function (r) {
+        var have = (r._p2 === undefined || r._p2 === null || r._p2 === '') ? '0' : String(r._p2);
+        if (have !== want) { return rpc(p.id, ['playerpref', 'plugin.dontstopthemusic:provider', want]); }
+      });
+    })).catch(function (e) { toast('Could not update rooms: ' + e.message, true); });
+  }
+
+  function openSettings() {
+    openSheet('House settings', '<p class="empty">Loading&hellip;</p>');
+    keepOptions().then(function (opts) {
+      var current = state.keep.value;
+      var html = '<div class="section-title">Keep the music going</div>';
+      html += '<p class="hint">When the music in a room runs out, keep playing similar music. Applies to every room, including rooms added later.</p>';
+      if (!opts.length) {
+        html += '<p class="empty">No rooms are connected, so the choices can\'t be loaded.</p>';
+      }
+      opts.forEach(function (o) {
+        html += '<label class="radio"><input type="radio" name="keep" value="' + esc(o.value) + '"' + (o.value === current ? ' checked' : '') + '> ' + esc(o.value === '0' ? 'Off' : o.label) + '</label>';
+      });
+      html += '<div class="actions"><button class="btn primary" type="button" id="keepSave">Save</button></div>';
+      $('sheetBody').innerHTML = html;
+      $('keepSave').onclick = function () {
+        var sel = $('sheetBody').querySelector('input[name=keep]:checked');
+        if (!sel) { closeSheet(); return; }
+        var o = opts.filter(function (x) { return x.value === sel.value; })[0];
+        state.keep.value = sel.value;
+        state.keep.label = o ? o.label : '';
+        closeSheet();
+        rpc('', ['pref', HOUSE_PREF, sel.value])
+          .then(function () { return enforceKeep(true); })
+          .then(function () { renderKeepNote(); toast(sel.value === '0' ? 'Keep the music going is off in every room' : 'Every room will keep the music going'); })
+          .catch(function (e) { toast('Could not save: ' + e.message, true); });
+      };
+    }).catch(function (e) { $('sheetBody').innerHTML = '<p class="empty">Could not load: ' + esc(e.message) + '</p>'; });
   }
 
   // ---- Sheet ------------------------------------------------------------
@@ -620,6 +701,7 @@
         state.current = ids.indexOf(saved) >= 0 ? saved : (ids[0] || null);
       }
       renderRooms();
+      enforceKeep(false);
     }).catch(function (e) { toast('Could not reach the music server: ' + e.message, true); });
   }
 
@@ -656,7 +738,10 @@
       b.addEventListener('click', function () { showView(b.dataset.view); });
     });
 
-    refresh();
+    $('settingsBtn').addEventListener('click', openSettings);
+
+    // rooms first (the setting's labels come from a room), then the house setting
+    refresh().then(loadKeepSetting).then(function () { return enforceKeep(true); });
     setInterval(function () { if (!document.hidden) { refresh(); } }, POLL_MS);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { refresh(); } });
   });

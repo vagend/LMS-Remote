@@ -6,6 +6,7 @@ A simple phone remote for Lyrion Music Server (LMS), installed as an LMS add-on.
 - **Group:** tick rooms to play the same music in sync; untick to split them again.
 - **My Music:** search artists, albums and songs; open an artist or album; play your LMS favorites and playlists.
 - **Spotify:** browse and search Spotify through the Spotty plugin (needs Spotty signed in).
+- **Settings → Keep the music going:** one house-wide choice (off, or a source such as Spotify recommendations or Random Mix) applied to every room, stored on the LMS server.
 
 Music and Spotify play in the room highlighted in blue. Tap a room's name to choose it.
 
