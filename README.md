@@ -21,7 +21,9 @@ Music and Spotify play in the room highlighted in blue. Tap a room's name to cho
 
 ## Updating
 
-Bump the version in `HomeRemote/install.xml`, rebuild the zip, and update `version`, `url` and `sha`
+LMS tells browsers to keep files in `html/` folders for a week, so `index.html` is only a small loader:
+it fetches `version.txt` with a fresh query string and then loads `app.html`, `remote.css` and `remote.js`
+with that version. When releasing, bump `version.txt` as well as `HomeRemote/install.xml`, rebuild the zip, and update `version`, `url` and `sha`
 (SHA-1 of the zip) in `repo.xml`. LMS offers the update under Manage Plugins.
 
 ## How it works

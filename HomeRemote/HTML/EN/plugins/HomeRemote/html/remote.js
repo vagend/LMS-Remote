@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 1.2.0).
+/* Home Music remote for Lyrion Music Server (version 1.2.1).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js).
  * Commands used (checked against the LMS and Spotty source): serverstatus, status, pause, play,
  * playlist index, playlist shuffle, mixer volume, sync, artists, albums, titles, playlistcontrol,
@@ -705,7 +705,7 @@
     }).catch(function (e) { toast('Could not reach the music server: ' + e.message, true); });
   }
 
-  document.addEventListener('DOMContentLoaded', function () {
+  function start() {
     state.compact = store('hr.compact') === '1';
     $('compactBtn').setAttribute('aria-pressed', state.compact ? 'true' : 'false');
 
@@ -744,5 +744,8 @@
     refresh().then(loadKeepSetting).then(function () { return enforceKeep(true); });
     setInterval(function () { if (!document.hidden) { refresh(); } }, POLL_MS);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { refresh(); } });
-  });
+  }
+
+  // remote.js is added by the loader after the page has loaded, so start right away if ready.
+  if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', start); } else { start(); }
 })();

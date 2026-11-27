@@ -1,0 +1,55 @@
+<!-- Home Music remote: page body, loaded by index.html. -->
+<header class="top">
+  <h1>Home Music</h1>
+  <div class="top-actions">
+    <button id="settingsBtn" class="chip" type="button" aria-label="House settings">&#x2699;&#xFE0E; Settings</button>
+    <button id="roomChip" class="chip" type="button" aria-label="Choose room for music"><span id="roomChipName">-</span></button>
+  </div>
+</header>
+
+<main>
+  <section id="view-rooms" class="view active" aria-label="Rooms">
+    <div class="rooms-bar">
+      <span id="keepGoingNote" class="now"></span>
+      <button id="compactBtn" class="chip" type="button" aria-pressed="false">Compact view</button>
+    </div>
+    <div id="rooms"></div>
+    <p id="roomsEmpty" class="empty" hidden>No rooms are connected. Check that the Pis are powered on.</p>
+  </section>
+
+  <section id="view-music" class="view" aria-label="My music">
+    <form id="musicSearch" class="search" autocomplete="off">
+      <input id="musicQuery" type="search" placeholder="Search your music: artists, albums, songs" enterkeyhint="search">
+    </form>
+    <div id="musicModes" class="segmented" role="tablist">
+      <button type="button" data-mode="artists" class="active">Artists</button>
+      <button type="button" data-mode="albums">Albums</button>
+      <button type="button" data-mode="playlists">Playlists</button>
+    </div>
+    <div id="musicBody"></div>
+    <nav id="letters" class="letters" hidden aria-label="Jump to letter"></nav>
+  </section>
+
+  <section id="view-spotify" class="view" aria-label="Spotify">
+    <div id="spotifyBar" class="crumbs"></div>
+    <div id="spotifyBody"></div>
+  </section>
+</main>
+
+<nav class="tabs" aria-label="Sections">
+  <button type="button" data-view="rooms" class="active">Rooms</button>
+  <button type="button" data-view="music">My Music</button>
+  <button type="button" data-view="spotify">Spotify</button>
+</nav>
+
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="sheet-head">
+      <h2 id="sheetTitle"></h2>
+      <button type="button" class="icon" id="sheetClose" aria-label="Close">&#x2715;</button>
+    </div>
+    <div id="sheetBody"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
