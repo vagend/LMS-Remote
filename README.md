@@ -15,7 +15,7 @@ Music and Spotify play in the room highlighted in blue. Tap a room's name to cho
 2. At the bottom, under **Additional Repositories**, add this address and click **Apply**:
    `https://raw.githubusercontent.com/vagend/LMS-Remote/main/repo.xml`
 3. Find **HomeRemote** in the plugin list, tick it, click **Apply**, and restart LMS when asked.
-4. On your phone, open `http://<LMS address>:9000/plugins/HomeRemote/index.html`,
+4. On your phone, open `http://<LMS address>:9000/plugins/HomeRemote/html/index.html`,
    then in Safari tap **Share → Add to Home Screen**.
 
 ## Updating
