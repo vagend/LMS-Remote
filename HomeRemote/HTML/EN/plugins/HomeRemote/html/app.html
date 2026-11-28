@@ -1,12 +1,6 @@
 <!-- Home Music remote 2.0: page body, loaded by index.html. -->
 <div class="app">
-  <header class="top">
-    <h1 id="title">Rooms</h1>
-    <div class="chips">
-      <button class="chip" type="button" id="colorsBtn">Colors</button>
-      <button class="chip" type="button" id="settingsBtn" aria-label="House settings">Settings</button>
-    </div>
-  </header>
+  <header class="top"><h1 id="title">Rooms</h1></header>
 
   <!-- Rooms: the whole house at a glance -->
   <section class="view" id="view-rooms">
@@ -14,6 +8,10 @@
     <p class="hint" id="keepNote"></p>
     <div id="roomList"></div>
     <p class="empty" id="roomsEmpty" hidden>No rooms are connected. Check that the Pis are powered on.</p>
+    <div class="footer-links">
+      <button class="link" type="button" id="colorsBtn">Colors</button>
+      <button class="link" type="button" id="settingsBtn">House settings</button>
+    </div>
   </section>
 
   <!-- Groups: four saved groups -->
