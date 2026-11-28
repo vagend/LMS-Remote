@@ -1,49 +1,109 @@
-<!-- Home Music remote: page body, loaded by index.html. -->
-<header class="top">
-  <h1>Home Music</h1>
-  <div class="top-actions">
-    <button id="settingsBtn" class="chip" type="button" aria-label="House settings">&#x2699;&#xFE0E; Settings</button>
-    <button id="roomChip" class="chip" type="button" aria-label="Choose room for music"><span id="roomChipName">-</span></button>
+<!-- Home Music remote 2.0: page body, loaded by index.html. -->
+<div class="app">
+  <header class="top">
+    <h1 id="title">Rooms</h1>
+    <div class="chips">
+      <button class="chip" type="button" id="colorsBtn">Colors</button>
+      <button class="chip" type="button" id="settingsBtn" aria-label="House settings">Settings</button>
+    </div>
+  </header>
+
+  <!-- Rooms: the whole house at a glance -->
+  <section class="view" id="view-rooms">
+    <div class="house"><div class="sum" id="houseSum"></div><button class="btn stop" type="button" id="stopAll">Stop everything</button></div>
+    <p class="hint" id="keepNote"></p>
+    <div id="roomList"></div>
+    <p class="empty" id="roomsEmpty" hidden>No rooms are connected. Check that the Pis are powered on.</p>
+  </section>
+
+  <!-- Groups: four saved groups -->
+  <section class="view" id="view-groups" hidden>
+    <p class="hint">Four saved groups. Each can hold one room or all of them. Pick a group as <b>Play to</b> and choose music; its rooms link up and play in sync.</p>
+    <div id="groups"></div>
+  </section>
+
+  <!-- My Music and Spotify share the Play to box -->
+  <section class="view" id="view-music" hidden>
+    <button class="playto" type="button" id="playtoBtn" aria-haspopup="dialog">
+      <span class="txt"><span class="lbl">Play to</span><br><span class="where" id="ptWhere"></span><br><span class="rooms" id="ptRooms"></span></span>
+      <span class="chev">Change &#x25BE;</span>
+    </button>
+
+    <div id="musicArea">
+      <div id="mHome">
+        <div class="sbox"><input id="q" type="search" placeholder="Artist, album or song" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search your music"><button class="qclear" id="qClear" type="button" hidden aria-label="Clear search">&times;</button></div>
+        <div class="recent" id="mRecent"></div>
+        <div id="mResults"></div>
+        <div id="mStart">
+          <div class="tiles">
+            <button class="tile" type="button" data-open="artists"><b>Artists</b><span>A to Z</span></button>
+            <button class="tile" type="button" data-open="albums"><b>Albums</b><span>Covers, A to Z</span></button>
+            <button class="tile" type="button" data-open="genres"><b>Genres &amp; moods</b><span>From your music's tags</span></button>
+            <button class="tile" type="button" data-open="decades"><b>Decades</b><span>By release year</span></button>
+          </div>
+          <div class="rowhead"><h3>Most played</h3></div><div class="shelf" id="shMost"></div>
+          <div class="rowhead"><h3>Something different</h3><button class="link" type="button" id="shuffleShelf">New picks</button></div><div class="shelf" id="shRandom"></div>
+          <div class="rowhead"><h3>Playlists &amp; favorites</h3></div><div id="shLists"></div>
+        </div>
+      </div>
+      <div id="mPage" hidden></div>
+    </div>
+
+    <div id="spotifyArea" hidden>
+      <div id="spotifyBar" class="crumbs"></div>
+      <div id="spotifyBody"></div>
+    </div>
+  </section>
+</div>
+
+<!-- Now-playing bar -->
+<div class="np" id="np">
+  <div class="in">
+    <button class="art" type="button" id="npArt" aria-label="Open now playing"></button>
+    <button class="info" type="button" id="npInfo" aria-label="Open now playing"><div class="where" id="npWhere"></div><div class="song" id="npSong"></div></button>
+    <button class="ctl pp" type="button" id="npPlay" aria-label="Play"></button>
+    <button class="ctl" type="button" id="npNext" aria-label="Next song"><i data-ico="next"></i></button>
   </div>
-</header>
-
-<main>
-  <section id="view-rooms" class="view active" aria-label="Rooms">
-    <div class="rooms-bar">
-      <span id="keepGoingNote" class="now"></span>
-      <button id="compactBtn" class="chip" type="button" aria-pressed="false">Compact view</button>
-    </div>
-    <div id="rooms"></div>
-    <p id="roomsEmpty" class="empty" hidden>No rooms are connected. Check that the Pis are powered on.</p>
-  </section>
-
-  <section id="view-music" class="view" aria-label="My music">
-    <form id="musicSearch" class="search" autocomplete="off">
-      <input id="musicQuery" type="search" placeholder="Search your music: artists, albums, songs" enterkeyhint="search">
-    </form>
-    <div id="musicModes" class="segmented" role="tablist">
-      <button type="button" data-mode="artists" class="active">Artists</button>
-      <button type="button" data-mode="albums">Albums</button>
-      <button type="button" data-mode="playlists">Playlists</button>
-    </div>
-    <div id="musicBody"></div>
-    <nav id="letters" class="letters" hidden aria-label="Jump to letter"></nav>
-  </section>
-
-  <section id="view-spotify" class="view" aria-label="Spotify">
-    <div id="spotifyBar" class="crumbs"></div>
-    <div id="spotifyBody"></div>
-  </section>
-</main>
+</div>
 
 <nav class="tabs" aria-label="Sections">
-  <button type="button" data-view="rooms" class="active">Rooms</button>
-  <button type="button" data-view="music">My Music</button>
-  <button type="button" data-view="spotify">Spotify</button>
+  <div class="in">
+    <button type="button" data-tab="rooms" class="active">Rooms</button>
+    <button type="button" data-tab="groups">Groups</button>
+    <button type="button" data-tab="music">My Music</button>
+    <button type="button" data-tab="spotify">Spotify</button>
+  </div>
 </nav>
 
+<!-- Full Now Playing screen -->
+<div class="full" id="full" hidden role="dialog" aria-modal="true" aria-label="Now playing">
+  <div class="in">
+    <div class="bar">
+      <button class="down" type="button" id="fullClose" aria-label="Close"><i data-ico="down"></i></button>
+      <div class="place"><div class="lbl">Playing in</div><div class="name" id="fPlace"></div></div>
+      <span class="spacer"></span>
+    </div>
+    <div class="bigart" id="fArt"></div>
+    <div class="meta"><div class="t" id="fSong"></div><div class="a" id="fArtist"></div></div>
+    <div class="prog">
+      <input type="range" id="fProg" min="0" max="100" value="0" aria-label="Position in song">
+      <div class="times"><span id="fPos">0:00</span><span id="fDur">0:00</span></div>
+    </div>
+    <div class="transport">
+      <button class="mode" type="button" id="fShuffle" aria-label="Shuffle" aria-pressed="false"><i data-ico="shuffle"></i></button>
+      <button type="button" id="fPrev" aria-label="Previous song"><i data-ico="prev"></i></button>
+      <button class="big" type="button" id="fPlay" aria-label="Play"></button>
+      <button type="button" id="fNext" aria-label="Next song"><i data-ico="next"></i></button>
+      <button class="mode" type="button" id="fRepeat" aria-label="Repeat" aria-pressed="false"><i data-ico="repeat"></i></button>
+    </div>
+    <div class="fullvol"><i data-ico="volLow"></i><input type="range" id="fVol" min="0" max="100" value="40" aria-label="Volume, all rooms here"><i data-ico="volHigh"></i></div>
+    <div class="fullrooms" id="fRooms"></div>
+    <ul class="list upnext" id="fNextList"></ul>
+  </div>
+</div>
+
 <div id="sheet" class="sheet" hidden>
-  <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
     <div class="sheet-head">
       <h2 id="sheetTitle"></h2>
       <button type="button" class="icon" id="sheetClose" aria-label="Close">&#x2715;</button>
