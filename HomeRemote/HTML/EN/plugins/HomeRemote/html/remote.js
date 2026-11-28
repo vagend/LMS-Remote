@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.0.0).
+/* Home Music remote for Lyrion Music Server (version 2.1.0).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -14,6 +14,7 @@
   var BIG = 10000;
   var GROUPS_PREF = 'plugin.homeremote:groups';
   var KEEP_PREF = 'plugin.homeremote:keepgoing';
+  var HIDDEN_GENRES_PREF = 'plugin.homeremote:hiddengenres';
   var KEEP_CHECK_MS = 30000;
   var SPOTIFY_HIDE = /podcast|episode|audiobook|\bshows?\b|transfer playback|^account$/i;
   var SPOTIFY_RENAME = { 'Albums': 'Your albums', 'Artists': 'Artists you follow', 'Playlists': 'Your playlists',
@@ -491,15 +492,50 @@
   function letterOf(s) { var k = String(s || '#').charAt(0).toUpperCase(); return /[A-Z]/.test(k) ? k : '#'; }
   function setLetters(letters) {
     var bar = $('letters');
-    if (!letters) { if (bar) { bar.remove(); } return; }
-    if (!bar) { bar = document.createElement('nav'); bar.id = 'letters'; bar.className = 'letters'; bar.setAttribute('aria-label', 'Jump to letter'); document.body.appendChild(bar); bar.addEventListener('click', onLetter); }
-    bar.innerHTML = letters.map(function (L) { return '<button type="button" data-letter="' + L + '">' + L + '</button>'; }).join('');
+    if (!letters) { if (bar) { bar.remove(); } hideBubble(); return; }
+    if (!bar) {
+      bar = document.createElement('nav'); bar.id = 'letters'; bar.className = 'letters'; bar.setAttribute('aria-label', 'Jump to letter');
+      document.body.appendChild(bar);
+      bar.addEventListener('pointerdown', scrubStart);
+      bar.addEventListener('pointermove', scrubMove);
+      bar.addEventListener('pointerup', scrubEnd);
+      bar.addEventListener('pointercancel', scrubCancel);
+      bar.addEventListener('click', function (e) { e.preventDefault(); });
+    }
+    bar.innerHTML = letters.map(function (L) { return '<button type="button" data-letter="' + L + '" tabindex="-1">' + L + '</button>'; }).join('');
   }
-  function onLetter(e) {
-    var b = e.target.closest('button[data-letter]'); if (!b) { return; }
-    var t = document.querySelector('[data-anchor="' + b.dataset.letter + '"]');
+  // Touch the bar and drag: a bubble shows the letter under your finger; lifting your finger jumps there.
+  var scrub = null;
+  function letterAt(y) {
+    var bar = $('letters'), btns = bar.querySelectorAll('button'), r = bar.getBoundingClientRect();
+    if (!btns.length) { return null; }
+    var i = Math.floor((y - r.top) / (r.height / btns.length));
+    return btns[Math.max(0, Math.min(btns.length - 1, i))].dataset.letter;
+  }
+  function showBubble(L, y) {
+    var b = $('letterBubble');
+    if (!b) { b = document.createElement('div'); b.id = 'letterBubble'; b.className = 'letter-bubble'; b.setAttribute('aria-hidden', 'true'); document.body.appendChild(b); }
+    b.textContent = L; b.style.top = Math.round(y) + 'px'; b.hidden = false;
+  }
+  function hideBubble() { var b = $('letterBubble'); if (b) { b.hidden = true; } }
+  function jumpTo(L) {
+    var t = document.querySelector('[data-anchor="' + L + '"]');
     if (t) { window.scrollTo(0, t.getBoundingClientRect().top + window.scrollY - 70); }
   }
+  function scrubStart(e) {
+    e.preventDefault();
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
+    scrub = { letter: letterAt(e.clientY) };
+    showBubble(scrub.letter, e.clientY);
+  }
+  function scrubMove(e) {
+    if (!scrub) { return; }
+    e.preventDefault();
+    scrub.letter = letterAt(e.clientY);
+    showBubble(scrub.letter, e.clientY);
+  }
+  function scrubEnd(e) { if (!scrub) { return; } e.preventDefault(); var L = scrub.letter; scrub = null; hideBubble(); if (L) { jumpTo(L); } }
+  function scrubCancel() { scrub = null; hideBubble(); }
 
   function renderMusic() {
     var top = state.mstack[state.mstack.length - 1];
@@ -596,10 +632,19 @@
       }).catch(failed);
     }
     if (top.type === 'genres') {
-      return rpc('', ['genres', 0, 500]).then(function (r) {
-        var g = r.genres_loop || [];
-        done('<div class="ptitle">Genres &amp; moods</div><p class="psub">From the genre tags in your music.</p><ul class="list">' +
-          g.map(function (x) { return row('data-genre="' + esc(x.id) + '" data-name="' + esc(x.genre) + '"', esc(x.genre), '', undefined, true); }).join('') + '</ul>');
+      return Promise.all([rpc('', ['genres', 0, 500]), rpc('', ['pref', HIDDEN_GENRES_PREF, '?'])]).then(function (r) {
+        var g = r[0].genres_loop || [], hidden = [];
+        try { hidden = JSON.parse(r[1]._p2 || '[]') || []; } catch (e) { hidden = []; }
+        top.hidden = hidden;
+        var head = '<div class="ptitle">Genres &amp; moods</div>';
+        if (top.editing) {
+          done(head + '<p class="psub">Untick genres to hide them. This applies on every phone.</p><div class="btn-row"><button class="btn primary" type="button" data-genresave="1">Done</button></div>' +
+            g.map(function (x) { return '<label class="check"><input type="checkbox" value="' + esc(x.genre) + '" id="gh-' + esc(x.id) + '"' + (hidden.indexOf(x.genre) < 0 ? ' checked' : '') + '> ' + esc(x.genre) + '</label>'; }).join(''));
+          return;
+        }
+        var shown = g.filter(function (x) { return hidden.indexOf(x.genre) < 0; });
+        done(head + '<p class="psub">From the genre tags in your music. ' + (hidden.length ? hidden.length + ' hidden. ' : '') + '<button class="link" type="button" data-genreedit="1">Edit list</button></p><ul class="list">' +
+          shown.map(function (x) { return row('data-genre="' + esc(x.id) + '" data-name="' + esc(x.genre) + '"', esc(x.genre), '', undefined, true); }).join('') + '</ul>');
       }).catch(failed);
     }
     if (top.type === 'genre') {
@@ -665,6 +710,13 @@
     if (d.album) { if (q.length >= 2) { addRecent(q); } return mpush({ type: 'album', id: d.album, name: d.name }); }
     if (d.artist) { if (q.length >= 2) { addRecent(q); } return mpush({ type: 'artist', id: d.artist, name: d.name }); }
     if (d.genre) { return mpush({ type: 'genre', id: d.genre, name: d.name }); }
+    if (d.genreedit) { top.editing = true; return renderMusic(); }
+    if (d.genresave) {
+      var hide = Array.prototype.filter.call($('mPage').querySelectorAll('input[type=checkbox]'), function (c) { return !c.checked; }).map(function (c) { return c.value; });
+      return rpc('', ['pref', HIDDEN_GENRES_PREF, JSON.stringify(hide)]).then(function () {
+        top.editing = false; renderMusic(); toast(hide.length ? hide.length + (hide.length === 1 ? ' genre hidden' : ' genres hidden') : 'All genres shown');
+      }).catch(fail);
+    }
     if (d.decade) { return mpush({ type: 'decade', from: Number(d.decade) }); }
     if (d.searchsong !== undefined) { addRecent(q); return playSongIds(state.searchSongs, Number(d.searchsong), false); }
     if (d.songs !== undefined) { return playSongIds(top.ids, Number(d.songs), false); }

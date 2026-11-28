@@ -6,8 +6,8 @@ A phone remote for Lyrion Music Server (LMS), installed as an LMS add-on.
 - **Groups:** four saved groups (stored on the LMS server, shared by every phone). Each holds one room or all of them.
 - **Play to:** pick a group or a single room; whatever music you choose plays there. Rooms link up in sync automatically,
   and the remote asks before moving a room out of other music.
-- **My Music:** search as you type (artists, albums, songs), recent searches, Artists and Albums A to Z with a letter bar,
-  Genres & moods and Decades with "Play a mix", Most played, Something different, playlists and favorites.
+- **My Music:** search as you type (artists, albums, songs), recent searches, Artists and Albums A to Z with a letter bar (drag on it: a bubble shows the letter, release to jump),
+  Genres & moods (hide genres you don't want, house-wide) and Decades with "Play a mix", Most played, Something different, playlists and favorites.
 - **Spotify:** music only (no podcasts), through the Spotty plugin; search Spotify from the My Music search box.
 - **Now playing:** a bar above the tabs; tap it for the full player (cover, seek, shuffle, repeat, volume, up next).
 - **Colors:** six schemes including Auto (follows the phone's light/dark setting), saved on each phone.
