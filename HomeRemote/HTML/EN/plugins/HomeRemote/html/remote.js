@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.6.4).
+/* Home Music remote for Lyrion Music Server (version 2.6.5).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -76,6 +76,14 @@
   }
   function seq(jobs) { return jobs.reduce(function (p, job) { return p.then(job); }, Promise.resolve()); }
   function fail(e) { toast('Could not reach the music server: ' + e.message, true); }
+  // The background check (every few seconds) often misses once when the phone wakes up or Wi-Fi blinks.
+  // Stay quiet unless it keeps failing for about 10 seconds, then say so once and again when it's back.
+  var bgFails = 0, bgWarned = false;
+  function bgOk() { bgFails = 0; if (bgWarned) { bgWarned = false; toast('Connected to the music server again'); } }
+  function bgFail(e) {
+    bgFails++;
+    if (bgFails >= 4 && !bgWarned) { bgWarned = true; toast('Lost the music server (' + e.message + '). Still trying…', true); }
+  }
 
   var toastTimer;
   function toast(msg, isError) {
@@ -1549,7 +1557,7 @@
       reconcileTarget();
       renderLive();
       enforceKeep(false);
-    }).catch(fail);
+    }).then(bgOk, bgFail);
   }
 
   function start() {
