@@ -22,6 +22,7 @@ $CheckEverySec = 10
 $HungAfterSec = 180
 $WebUrl = "http://localhost:$Port/"
 $RemoteUrl = "http://localhost:$Port/plugins/HomeRemote/html/index.html"
+$PluginsUrl = "http://localhost:$Port/settings/server/plugins.html"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Launcher = Join-Path $Here 'LMS-Monitor.vbs'
 
@@ -44,7 +45,7 @@ function Find-LmsLog {
 # ---- The check runs in the background so the icon never freezes ------------------------------------
 $CheckScript = {
   param($Port)
-  $r = @{ Found = $false; Service = 'Missing'; Name = ''; Web = $false; Players = 0; Scanning = $false; Version = '' }
+  $r = @{ Found = $false; Service = 'Missing'; Name = ''; Web = $false; Players = 0; Scanning = $false; Version = ''; NewPlugins = ''; NewVersion = '' }
   $svc = Get-Service -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -eq 'squeezesvc' -or $_.DisplayName -match 'Lyrion|Logitech Media Server|Squeezebox Server' } |
     Select-Object -First 1
@@ -57,6 +58,8 @@ $CheckScript = {
       $r.Players = [int]$res.result.'player count'
       $r.Scanning = [bool]$res.result.rescan
       $r.Version = [string]$res.result.version
+      $r.NewPlugins = [string]$res.result.newplugins   # set by LMS when plugin updates are waiting
+      $r.NewVersion = [string]$res.result.newversion   # set by LMS when a new LMS version is out
     }
   } catch { }
   return $r
@@ -98,7 +101,8 @@ $tray.Icon = $Icons.amber
 $tray.Text = 'LMS Monitor: checking...'
 $tray.Visible = $true
 
-function Notify([string]$title, [string]$text, [string]$kind = 'Info') {
+function Notify([string]$title, [string]$text, [string]$kind = 'Info', [string]$about = '') {
+  $script:balloonKind = $about
   $tray.BalloonTipTitle = $title
   $tray.BalloonTipText = $text
   $tray.BalloonTipIcon = [System.Windows.Forms.ToolTipIcon]::$kind
@@ -220,6 +224,7 @@ $miStatus = $menu.Items.Add('Checking...'); $miStatus.Enabled = $false
 [void]$menu.Items.Add('-')
 $miWeb = $menu.Items.Add('Open Lyrion (settings and Material Skin)'); $miWeb.Add_Click({ Start-Process $WebUrl })
 $miRemote = $menu.Items.Add('Open phone remote'); $miRemote.Add_Click({ Start-Process $RemoteUrl })
+$miUpdates = $menu.Items.Add('Updates (Manage Plugins)...'); $miUpdates.Add_Click({ Start-Process $PluginsUrl })
 [void]$menu.Items.Add('-')
 $miRestart = $menu.Items.Add('Restart LMS'); $miRestart.Add_Click({ Restart-Lms })
 $miStart = $menu.Items.Add('Start LMS'); $miStart.Add_Click({ Start-Lms })
@@ -250,7 +255,12 @@ $tray.Add_MouseUp({
     if ($m) { $m.Invoke($tray, $null) }
   }
 })
-$tray.Add_BalloonTipClicked({ if ($script:state -ne 'green') { Restart-Lms } })
+$script:balloonKind = ''
+$script:updatesSeen = ''
+$tray.Add_BalloonTipClicked({
+  if ($script:balloonKind -eq 'updates') { Start-Process $PluginsUrl }
+  elseif ($script:state -ne 'green') { Restart-Lms }
+})
 
 # ---- Applying a check result ----------------------------------------------------------------------
 function Set-State([string]$new, $info) {
@@ -258,7 +268,7 @@ function Set-State([string]$new, $info) {
   $script:state = $new
   $tray.Icon = $Icons[$new]
   $text = switch ($new) {
-    'green' { 'LMS is running' + $(if ($info) { ' · ' + $info.Players + ' rooms' + $(if ($info.Scanning) { ' · scanning music' } else { '' }) } else { '' }) }
+    'green' { 'LMS is running' + $(if ($info) { ' · ' + $info.Players + ' rooms' + $(if ($info.Scanning) { ' · scanning music' } else { '' }) + $(if ($info.NewPlugins -or $info.NewVersion) { ' · updates' } else { '' }) } else { '' }) }
     'amber' { 'LMS is starting or not answering' }
     'red'   { $(if ($info -and -not $info.Found) { 'LMS service not found' } else { 'LMS is stopped' }) }
   }
@@ -268,6 +278,24 @@ function Set-State([string]$new, $info) {
   $miStart.Visible = -not $running
   $miStop.Visible = [bool]$running
   $miRestart.Enabled = [bool]($script:svcName)
+
+  # Updates waiting: mark the menu item, and say so once per new set of updates
+  $upd = ''
+  if ($info -and $info.NewPlugins) { $upd = 'Plugin updates are waiting' }
+  if ($info -and $info.NewVersion) { $upd = $(if ($upd) { 'Plugin and LMS updates are waiting' } else { 'A new LMS version is available' }) }
+  if ($upd) {
+    $miUpdates.Text = 'Updates waiting: open Manage Plugins...'
+    $miUpdates.Font = New-Object System.Drawing.Font ($menu.Font, [System.Drawing.FontStyle]::Bold)
+    $key = [string]$info.NewPlugins + '|' + [string]$info.NewVersion
+    if ($key -ne $script:updatesSeen) {
+      $script:updatesSeen = $key
+      Notify 'LMS updates' ($upd + '. Click here to open Manage Plugins, tick them, Apply, then restart LMS.') 'Info' 'updates'
+    }
+  } elseif ($new -eq 'green') {
+    $miUpdates.Text = 'Updates (Manage Plugins)...'
+    $miUpdates.Font = $menu.Font
+    $script:updatesSeen = ''
+  }
 
   if ($new -eq 'amber') { if ($old -ne 'amber') { $script:amberSince = Get-Date; $script:hungWarned = $false } }
   else { $script:amberSince = $null }

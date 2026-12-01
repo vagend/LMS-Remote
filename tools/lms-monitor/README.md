@@ -12,6 +12,7 @@ Click the dot for the menu:
 
 - **Open Lyrion**: the LMS web page (settings, Material Skin).
 - **Open phone remote**.
+- **Updates (Manage Plugins)...**: opens the LMS page where plugin updates (such as the phone remote) are applied. When LMS says updates are waiting, this item turns bold, the tooltip says "updates", and a pop-up appears once; click the pop-up to go straight there. Tick the updates, click **Apply**, then restart LMS when it asks.
 - **Restart LMS / Start LMS / Stop LMS**: Windows asks "Do you want to allow this app to make changes?" Click **Yes**. If LMS is stuck, Restart waits 45 seconds and then ends it before starting it again.
 - **Recent problems...**: the last 60 error and warning lines from `server.log`, with **Copy all** (to paste to Claude) and **Open full log**.
 - **Open log folder**.
