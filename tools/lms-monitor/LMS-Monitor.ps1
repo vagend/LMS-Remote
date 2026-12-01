@@ -1,0 +1,318 @@
+<#
+  LMS Monitor: a tray icon on stora that shows whether Lyrion Music Server is running.
+    Green  = running and answering (tooltip shows how many rooms are connected)
+    Amber  = the service is on but the web page isn't answering (normal for a minute after a restart)
+    Red    = stopped
+  Click the icon for: Open Lyrion, Open phone remote, Restart / Start / Stop LMS, Recent problems,
+  Restart automatically if LMS crashes, Start this monitor when Windows starts.
+
+  Start it with LMS-Monitor.vbs (no console window). Restart, Start, Stop and the crash setting
+  need administrator rights, so Windows asks "Do you want to allow this app...?" each time: click Yes.
+  Written for Windows PowerShell 5.1 (built into Windows 10).
+#>
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+
+# One copy only
+$script:mutex = New-Object System.Threading.Mutex($false, 'Local\LMSMonitorTray')
+if (-not $script:mutex.WaitOne(0)) { exit }
+
+$Port = 9000
+$CheckEverySec = 10
+$HungAfterSec = 180
+$WebUrl = "http://localhost:$Port/"
+$RemoteUrl = "http://localhost:$Port/plugins/HomeRemote/html/index.html"
+$Here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Launcher = Join-Path $Here 'LMS-Monitor.vbs'
+
+# ---- Finding LMS ----------------------------------------------------------------------------------
+function Find-LmsService {
+  Get-Service -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -eq 'squeezesvc' -or $_.DisplayName -match 'Lyrion|Logitech Media Server|Squeezebox Server' } |
+    Select-Object -First 1
+}
+function Find-LmsLog {
+  $candidates = @(
+    (Join-Path $env:ProgramData 'Lyrion\Logs\server.log'),
+    (Join-Path $env:ProgramData 'Squeezebox\Logs\server.log'),
+    (Join-Path $env:ProgramData 'Logitech Media Server\Logs\server.log')
+  )
+  foreach ($c in $candidates) { if (Test-Path -LiteralPath $c) { return $c } }
+  return $null
+}
+
+# ---- The check runs in the background so the icon never freezes ------------------------------------
+$CheckScript = {
+  param($Port)
+  $r = @{ Found = $false; Service = 'Missing'; Name = ''; Web = $false; Players = 0; Scanning = $false; Version = '' }
+  $svc = Get-Service -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -eq 'squeezesvc' -or $_.DisplayName -match 'Lyrion|Logitech Media Server|Squeezebox Server' } |
+    Select-Object -First 1
+  if ($svc) { $r.Found = $true; $r.Service = [string]$svc.Status; $r.Name = $svc.Name }
+  try {
+    $body = '{"id":1,"method":"slim.request","params":["",["serverstatus",0,99]]}'
+    $res = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/jsonrpc.js" -Method Post -Body $body -ContentType 'application/json' -TimeoutSec 5 -UseBasicParsing
+    if ($res -and $res.result) {
+      $r.Web = $true
+      $r.Players = [int]$res.result.'player count'
+      $r.Scanning = [bool]$res.result.rescan
+      $r.Version = [string]$res.result.version
+    }
+  } catch { }
+  return $r
+}
+$script:job = $null
+$script:lastStart = [datetime]::MinValue
+$script:state = $null          # 'green' | 'amber' | 'red'
+$script:amberSince = $null
+$script:hungWarned = $false
+$script:svcName = $null
+$script:info = $null
+
+# ---- Icon -----------------------------------------------------------------------------------------
+function New-DotIcon([System.Drawing.Color]$fill) {
+  $bmp = New-Object System.Drawing.Bitmap 32, 32
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+  $g.Clear([System.Drawing.Color]::Transparent)
+  $brush = New-Object System.Drawing.SolidBrush $fill
+  $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(160, 0, 0, 0)), 2
+  $g.FillEllipse($brush, 3, 3, 26, 26)
+  $g.DrawEllipse($pen, 3, 3, 26, 26)
+  # a small music note so it's easy to spot among other tray icons
+  $white = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::White)
+  $g.FillEllipse($white, 10, 18, 8, 6)
+  $g.FillRectangle($white, 16, 8, 2, 13)
+  $g.FillRectangle($white, 16, 8, 6, 2)
+  $g.Dispose()
+  return [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
+}
+$Icons = @{
+  green = New-DotIcon ([System.Drawing.Color]::FromArgb(47, 179, 107))
+  amber = New-DotIcon ([System.Drawing.Color]::FromArgb(240, 160, 32))
+  red   = New-DotIcon ([System.Drawing.Color]::FromArgb(214, 69, 69))
+}
+
+$tray = New-Object System.Windows.Forms.NotifyIcon
+$tray.Icon = $Icons.amber
+$tray.Text = 'LMS Monitor: checking...'
+$tray.Visible = $true
+
+function Notify([string]$title, [string]$text, [string]$kind = 'Info') {
+  $tray.BalloonTipTitle = $title
+  $tray.BalloonTipText = $text
+  $tray.BalloonTipIcon = [System.Windows.Forms.ToolTipIcon]::$kind
+  $tray.ShowBalloonTip(8000)
+}
+
+# ---- Admin actions (Windows asks for permission each time) ---------------------------------------
+function Invoke-Elevated([string]$command) {
+  $bytes = [System.Text.Encoding]::Unicode.GetBytes($command)
+  $encoded = [Convert]::ToBase64String($bytes)
+  try {
+    Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded" | Out-Null
+    return $true
+  } catch {
+    Notify 'LMS Monitor' 'Nothing was changed (Windows permission was not given).' 'Warning'
+    return $false
+  }
+}
+# Stop gently, wait up to 45 s, and if LMS is stuck end its process; then start it again.
+function Get-StopCommand([string]$name) {
+@"
+`$s = Get-Service -Name '$name'
+if (`$s.Status -ne 'Stopped') {
+  Stop-Service -Name '$name' -Force -NoWait
+  try { `$s.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(45)) } catch {
+    `$procId = (Get-CimInstance Win32_Service -Filter "Name='$name'").ProcessId
+    if (`$procId) { Stop-Process -Id `$procId -Force }
+    Start-Sleep -Seconds 3
+  }
+}
+"@
+}
+function Restart-Lms {
+  if (-not $script:svcName) { Notify 'LMS Monitor' 'The Lyrion Music Server service was not found.' 'Error'; return }
+  if (Invoke-Elevated ((Get-StopCommand $script:svcName) + "`nStart-Service -Name '$($script:svcName)'")) {
+    Notify 'Restarting LMS' 'The icon turns amber, then green in about a minute.'
+    $script:userAction = $true; Set-State 'amber' $null; Start-Check -Force
+  }
+}
+function Start-Lms {
+  if (-not $script:svcName) { return }
+  if (Invoke-Elevated "Start-Service -Name '$($script:svcName)'") { $script:userAction = $true; Start-Check -Force }
+}
+function Stop-Lms {
+  if (-not $script:svcName) { return }
+  $ok = [System.Windows.Forms.MessageBox]::Show('Stop Lyrion Music Server? Music stops in every room.', 'LMS Monitor', 'YesNo', 'Question')
+  if ($ok -ne 'Yes') { return }
+  if (Invoke-Elevated (Get-StopCommand $script:svcName)) { $script:userAction = $true; Start-Check -Force }
+}
+
+# Windows' own service recovery: restart LMS 1 minute after it crashes (up to 3 times a day).
+function Test-AutoRestart {
+  if (-not $script:svcName) { return $false }
+  $out = & sc.exe qfailure $script:svcName 2>$null | Out-String
+  return ($out -match 'RESTART')
+}
+function Set-AutoRestart([bool]$on) {
+  $n = $script:svcName
+  # Start-Process passes the argument text as-is (PowerShell 5.1 would drop an empty "" argument)
+  if ($on) { $scArgs = "failure $n reset= 86400 actions= restart/60000/restart/60000/restart/60000" }
+  else { $scArgs = 'failure ' + $n + ' reset= 0 actions= ""' }
+  $cmd = "Start-Process -FilePath sc.exe -ArgumentList '" + $scArgs.Replace("'", "''") + "' -Wait -WindowStyle Hidden"
+  if (Invoke-Elevated $cmd) {
+    Notify 'LMS Monitor' ($(if ($on) { 'LMS will restart by itself 1 minute after a crash.' } else { 'Automatic restart after a crash is off.' }))
+  }
+}
+
+# ---- Start with Windows (a shortcut in this user's Startup folder) -------------------------------
+$StartupLink = Join-Path ([Environment]::GetFolderPath('Startup')) 'LMS Monitor.lnk'
+function Set-StartWithWindows([bool]$on) {
+  if ($on) {
+    $sh = New-Object -ComObject WScript.Shell
+    $lnk = $sh.CreateShortcut($StartupLink)
+    $lnk.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe'
+    $lnk.Arguments = '"' + $Launcher + '"'
+    $lnk.WorkingDirectory = $Here
+    $lnk.Description = 'LMS Monitor tray icon'
+    $lnk.Save()
+  } elseif (Test-Path -LiteralPath $StartupLink) { Remove-Item -LiteralPath $StartupLink -Force }
+}
+
+# ---- Recent problems from server.log ---------------------------------------------------------------
+function Show-Problems {
+  $log = Find-LmsLog
+  $form = New-Object System.Windows.Forms.Form
+  $form.Text = 'LMS: recent problems'
+  $form.Size = New-Object System.Drawing.Size 900, 520
+  $form.StartPosition = 'CenterScreen'
+  $box = New-Object System.Windows.Forms.TextBox
+  $box.Multiline = $true; $box.ReadOnly = $true; $box.ScrollBars = 'Both'; $box.WordWrap = $false
+  $box.Font = New-Object System.Drawing.Font 'Consolas', 9
+  $box.Dock = 'Fill'
+  if (-not $log) {
+    $box.Text = "server.log was not found in ProgramData (looked in Lyrion, Squeezebox and Logitech Media Server\Logs)."
+  } else {
+    $lines = Get-Content -LiteralPath $log -Tail 3000 -ErrorAction SilentlyContinue
+    $bad = @($lines | Where-Object { $_ -match '(?i)\b(error|warn|warning|failed|couldn''t|could not)\b' } | Select-Object -Last 60)
+    if ($bad.Count) {
+      $box.Text = "Last $($bad.Count) problem lines from $log (newest at the bottom):`r`n`r`n" + ($bad -join "`r`n")
+    } else {
+      $box.Text = "No errors or warnings in the last 3,000 lines of $log."
+    }
+  }
+  $bar = New-Object System.Windows.Forms.FlowLayoutPanel
+  $bar.Dock = 'Bottom'; $bar.Height = 40; $bar.FlowDirection = 'RightToLeft'
+  $close = New-Object System.Windows.Forms.Button; $close.Text = 'Close'; $close.Width = 90; $close.Add_Click({ $form.Close() })
+  $copy = New-Object System.Windows.Forms.Button; $copy.Text = 'Copy all'; $copy.Width = 90; $copy.Add_Click({ [System.Windows.Forms.Clipboard]::SetText($box.Text) })
+  $open = New-Object System.Windows.Forms.Button; $open.Text = 'Open full log'; $open.Width = 110; $open.Enabled = [bool]$log
+  $open.Add_Click({ Start-Process notepad.exe -ArgumentList ('"' + $log + '"') })
+  $bar.Controls.AddRange(@($close, $copy, $open))
+  $form.Controls.Add($box); $form.Controls.Add($bar)
+  $box.SelectionStart = $box.Text.Length; $box.ScrollToCaret()
+  [void]$form.ShowDialog()
+}
+
+# ---- Menu -----------------------------------------------------------------------------------------
+$menu = New-Object System.Windows.Forms.ContextMenuStrip
+$miStatus = $menu.Items.Add('Checking...'); $miStatus.Enabled = $false
+[void]$menu.Items.Add('-')
+$miWeb = $menu.Items.Add('Open Lyrion (settings and Material Skin)'); $miWeb.Add_Click({ Start-Process $WebUrl })
+$miRemote = $menu.Items.Add('Open phone remote'); $miRemote.Add_Click({ Start-Process $RemoteUrl })
+[void]$menu.Items.Add('-')
+$miRestart = $menu.Items.Add('Restart LMS'); $miRestart.Add_Click({ Restart-Lms })
+$miStart = $menu.Items.Add('Start LMS'); $miStart.Add_Click({ Start-Lms })
+$miStop = $menu.Items.Add('Stop LMS'); $miStop.Add_Click({ Stop-Lms })
+[void]$menu.Items.Add('-')
+$miProblems = $menu.Items.Add('Recent problems...'); $miProblems.Add_Click({ Show-Problems })
+$miLogs = $menu.Items.Add('Open log folder'); $miLogs.Add_Click({ $l = Find-LmsLog; if ($l) { Start-Process explorer.exe -ArgumentList ('/select,"' + $l + '"') } })
+[void]$menu.Items.Add('-')
+$miAuto = New-Object System.Windows.Forms.ToolStripMenuItem 'Restart automatically if LMS crashes'
+$miAuto.Add_Click({ Set-AutoRestart (-not $miAuto.Checked) })
+[void]$menu.Items.Add($miAuto)
+$miBoot = New-Object System.Windows.Forms.ToolStripMenuItem 'Start this monitor when Windows starts'
+$miBoot.Add_Click({ Set-StartWithWindows (-not $miBoot.Checked) })
+[void]$menu.Items.Add($miBoot)
+[void]$menu.Items.Add('-')
+$miExit = $menu.Items.Add('Exit monitor'); $miExit.Add_Click({ $tray.Visible = $false; [System.Windows.Forms.Application]::Exit() })
+$menu.Add_Opening({
+  $miAuto.Checked = Test-AutoRestart
+  $miBoot.Checked = Test-Path -LiteralPath $StartupLink
+  Start-Check -Force
+})
+$tray.ContextMenuStrip = $menu
+# Left click opens the same menu
+$tray.Add_MouseUp({
+  param($s, $e)
+  if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
+    $m = [System.Windows.Forms.NotifyIcon].GetMethod('ShowContextMenu', [System.Reflection.BindingFlags]'Instance,NonPublic')
+    if ($m) { $m.Invoke($tray, $null) }
+  }
+})
+$tray.Add_BalloonTipClicked({ if ($script:state -ne 'green') { Restart-Lms } })
+
+# ---- Applying a check result ----------------------------------------------------------------------
+function Set-State([string]$new, $info) {
+  $old = $script:state
+  $script:state = $new
+  $tray.Icon = $Icons[$new]
+  $text = switch ($new) {
+    'green' { 'LMS is running' + $(if ($info) { ' · ' + $info.Players + ' rooms' + $(if ($info.Scanning) { ' · scanning music' } else { '' }) } else { '' }) }
+    'amber' { 'LMS is starting or not answering' }
+    'red'   { $(if ($info -and -not $info.Found) { 'LMS service not found' } else { 'LMS is stopped' }) }
+  }
+  $miStatus.Text = $text + '   (checked ' + (Get-Date -Format 'h:mm:ss tt') + ')'
+  $tray.Text = ('LMS Monitor: ' + $text).Substring(0, [Math]::Min(63, ('LMS Monitor: ' + $text).Length))
+  $running = $info -and ($info.Service -eq 'Running' -or $info.Service -eq 'StartPending')
+  $miStart.Visible = -not $running
+  $miStop.Visible = [bool]$running
+  $miRestart.Enabled = [bool]($script:svcName)
+
+  if ($new -eq 'amber') { if ($old -ne 'amber') { $script:amberSince = Get-Date; $script:hungWarned = $false } }
+  else { $script:amberSince = $null }
+
+  if ($null -ne $old -and $old -ne $new) {
+    if ($new -eq 'red' -and -not $script:userAction) { Notify 'LMS stopped' 'Lyrion Music Server is not running. Click here to start it.' 'Error' }
+    if ($new -eq 'green' -and $old -ne 'green') { Notify 'LMS is running' ('Ready, ' + $info.Players + ' rooms connected.') }
+  }
+  if ($new -eq 'green' -or $new -eq 'red') { $script:userAction = $false }
+  if ($new -eq 'amber' -and $script:amberSince -and -not $script:hungWarned -and ((Get-Date) - $script:amberSince).TotalSeconds -gt $HungAfterSec) {
+    $script:hungWarned = $true
+    Notify 'LMS is not answering' 'It has been on for 3 minutes without answering. Click here to restart it.' 'Warning'
+  }
+}
+
+function Start-Check([switch]$Force) {
+  if ($script:job) { return }
+  if (-not $Force -and ((Get-Date) - $script:lastStart).TotalSeconds -lt $CheckEverySec) { return }
+  $script:lastStart = Get-Date
+  $ps = [PowerShell]::Create()
+  [void]$ps.AddScript($CheckScript).AddArgument($Port)
+  $script:job = @{ PS = $ps; Handle = $ps.BeginInvoke() }
+}
+function Finish-Check {
+  if (-not $script:job -or -not $script:job.Handle.IsCompleted) { return }
+  $r = $null
+  try { $r = $script:job.PS.EndInvoke($script:job.Handle) | Select-Object -Last 1 } catch { }
+  $script:job.PS.Dispose(); $script:job = $null
+  if (-not $r) { return }
+  $script:info = $r
+  if ($r.Found) { $script:svcName = $r.Name }
+  if ($r.Web) { Set-State 'green' $r }
+  elseif ($r.Service -eq 'Running' -or $r.Service -eq 'StartPending' -or $r.Service -eq 'StopPending') { Set-State 'amber' $r }
+  else { Set-State 'red' $r }
+}
+
+$timer = New-Object System.Windows.Forms.Timer
+$timer.Interval = 1000
+$timer.Add_Tick({ Finish-Check; Start-Check })
+$timer.Start()
+$s0 = Find-LmsService; if ($s0) { $script:svcName = $s0.Name }
+Start-Check -Force
+
+$ctx = New-Object System.Windows.Forms.ApplicationContext
+[System.Windows.Forms.Application]::Run($ctx)
+$tray.Visible = $false
+$tray.Dispose()
+$script:mutex.ReleaseMutex()

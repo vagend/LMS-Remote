@@ -36,3 +36,8 @@ with that version. When releasing, bump `version.txt` and `HomeRemote/install.xm
 The add-on is only a web page (`HomeRemote/HTML/EN/plugins/HomeRemote/html/`). LMS serves it, and the page talks to
 LMS through its JSON-RPC interface (`/jsonrpc.js`). Settings shared by the house are stored as LMS server prefs
 (`plugin.homeremote:roomsets`, `plugin.homeremote:hiddenrooms`, `plugin.homeremote:hiddengenres`, `plugin.homeremote:keepgoing`). No addresses, accounts or passwords are stored in this repository.
+
+## Tools
+
+- `tools/lms-monitor/`: tray icon for stora showing whether LMS is running (green, amber, red), with Restart, Start, Stop and recent problems from `server.log`. See its README.
+- `tools/itunes-playlists-to-lms.ps1`: converts iTunes playlists to LMS `.m3u` playlists.
