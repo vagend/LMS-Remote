@@ -73,9 +73,11 @@
     <div class="bar">
       <button class="down" type="button" id="fullClose" aria-label="Close"><i data-ico="down"></i></button>
       <button class="place" type="button" id="fPlaceBtn" aria-haspopup="dialog"><div class="lbl">Playing in · <span class="chg">Change</span></div><div class="name" id="fPlace"></div></button>
-      <span class="spacer"></span>
+      <button class="lyrbtn" type="button" id="fLyrBtn" aria-pressed="false">Lyrics</button>
     </div>
     <div class="bigart" id="fArt"></div>
+    <div class="lyrics" id="fLyrics" hidden><div class="lyr-bg" id="fLyrBg"></div><div class="lyr-scroll" id="fLyrScroll"></div></div>
+    <div class="lyr-src" id="fLyrSrc" hidden></div>
     <div class="meta"><div class="t" id="fSong"></div><div class="a" id="fArtist"></div></div>
     <div class="prog">
       <input type="range" id="fProg" min="0" max="100" value="0" aria-label="Position in song">
@@ -90,6 +92,7 @@
     </div>
     <div class="fullvol"><i data-ico="volLow"></i><input type="range" id="fVol" min="0" max="100" value="40" aria-label="Volume, all rooms here"><i data-ico="volHigh"></i></div>
     <div class="fullrooms" id="fRooms"></div>
+    <button class="link addpl" type="button" id="fAddPl">＋ Add this song to a playlist</button>
     <ul class="list upnext" id="fNextList"></ul>
   </div>
 </div>

@@ -11,13 +11,25 @@ A phone remote for Lyrion Music Server (LMS), installed as an LMS add-on.
 - **My Music:** search as you type (artists, albums, songs), recent searches, Artists (bands only, or everyone) and Albums A to Z with a letter bar (drag on it: a bubble shows the letter, release to jump),
   Genres & moods (hide genres you don't want, house-wide) and Decades with "Play a mix", Most played, Something different, playlists and favorites.
 - **Playlists:** tap one to open its songs: Play, Shuffle, Play next, Add to queue, or tap a song to play the playlist from there.
+  **Edit playlist**: drag ≡ to reorder, ✕ to remove, Rename, Delete. **Add to playlist…** on album pages and in the full player (or make a new playlist).
   Long lists get a find-as-you-type box; All playlists has the A to Z bar. Same for Spotify playlists and albums.
 - **Spotify:** music only (no podcasts), through the Spotty plugin; search Spotify from the My Music search box.
   **Edit list** on the main Spotify screen and on Genres & Moods hides entries, house-wide.
-- **Now playing:** a bar above the tabs; tap it for the full player (cover, seek, shuffle, repeat, volume, the next 10 songs).
+- **Now playing:** a bar above the tabs; tap it for the full player (cover, seek, shuffle (songs or whole albums), repeat, volume, the next 10 songs).
+- **Lyrics:** the Lyrics button in the full player. From the music file's lyrics tag, else LRCLIB (lrclib.net, free); timed lyrics highlight the line being sung (tap a line to jump there).
+- **Back** returns to where you were in a long list, with the item you opened in the middle of the screen.
 - **Queue:** Whole queue in the full player: every song; tap to jump, ✕ to remove, drag ≡ to move, Clear, Save as playlist.
 - **Colors:** six schemes including Auto (follows the phone's light/dark setting), saved on each phone.
 - **Settings > Keep the music going:** one house-wide choice applied to every room.
+
+## TV screen
+
+A big now-playing screen for a TV: cover, song, progress, and lyrics floating over a blurred cover (or cover only, or lyrics only).
+
+1. On the TCL Google TV, install **BrowseHere** from the Google Play Store (same as for the Recipe Box TV screen).
+2. Open `http://<LMS address>:9000/plugins/HomeRemote/html/tv.html` and bookmark it. To always show one room, add `?room=Kitchen`.
+3. TV remote: press any key to show the buttons; Left/Right to move, OK to press: previous, play/pause, next, volume, **Lyrics/Cover/Lyrics only**, **Room**.
+4. If the TV's screensaver comes on, make its timeout longer in the TV's settings (Settings > System > Ambient mode or Screen saver).
 
 ## Install (once)
 
