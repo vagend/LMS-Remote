@@ -1,41 +1,18 @@
-/* Home Music remote for Lyrion Music Server (version 2.5.1).
+/* Home Music remote for Lyrion Music Server (version 2.1.1).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
  * favorites items|playlist, spotty items|playlist, dontstopthemusicsetting, playerpref, pref.
  *
- * Saved on the LMS server (shared by every phone): saved room sets, hidden rooms, hidden genres, the keep-the-music-going choice.
- * Saved on each phone: color scheme, Play to rooms and Single/Multi mode, recent searches, the artists list choice.
+ * Saved on the LMS server (shared by every phone): the four groups, the keep-the-music-going choice.
+ * Saved on each phone: color scheme, Play to choice, recent searches.
  */
 (function () {
   'use strict';
 
-  // If something goes wrong, say so on the screen (instead of a page that just stops), so it can be read out and fixed.
-  function showFatal(msg) {
-    try {
-      var b = document.getElementById('fatal');
-      if (!b) { b = document.createElement('div'); b.id = 'fatal'; b.className = 'fatal'; document.body.appendChild(b); }
-      b.innerHTML = '<b>Something went wrong in the remote.</b> Tell Claude this message:<pre></pre><small>Version ' +
-        String(VERSION || '') + '</small>';
-      b.querySelector('pre').textContent = msg;
-    } catch (e) { /* nothing more we can do */ }
-  }
-  window.addEventListener('error', function (e) {
-    var where = String(e.filename || '').split('/').pop().split('?')[0];
-    showFatal(String(e.message || e.error) + (where ? ' (' + where + ' line ' + e.lineno + ')' : ''));
-  });
-  window.addEventListener('unhandledrejection', function (e) {
-    var r = e.reason; showFatal(String((r && (r.stack || r.message)) || r));
-  });
-
   var POLL_MS = 2500;
-  var UPNEXT = 10;
   var BIG = 10000;
-  var GROUPS_PREF = 'plugin.homeremote:groups'; // version 2.1 only: read once to carry saved groups over
-  var SETS_PREF = 'plugin.homeremote:roomsets';
-  var HIDDEN_ROOMS_PREF = 'plugin.homeremote:hiddenrooms';
-  var SP_HIDDEN_PREF = 'plugin.homeremote:spotifyhidden';
-  var SETS_RELOAD_MS = 15000;
+  var GROUPS_PREF = 'plugin.homeremote:groups';
   var KEEP_PREF = 'plugin.homeremote:keepgoing';
   var HIDDEN_GENRES_PREF = 'plugin.homeremote:hiddengenres';
   var KEEP_CHECK_MS = 30000;
@@ -44,18 +21,15 @@
     'Songs': 'Liked songs', 'Home': 'Spotify home (made for you)', 'Top Tracks': 'Top tracks chart' };
 
   var state = {
-    players: [], allPlayers: [], hidden: [], status: {}, muted: {},
-    sets: null, target: null, setsAt: 0,
+    players: [], status: {}, muted: {},
+    groups: null, target: null,
     tab: 'rooms', mstack: [], cache: {}, randomPicks: null,
-    spotifyPath: [], spRoot: {}, expanded: {},
+    spotifyPath: [], expanded: {},
     keep: { value: null, label: '', lastCheck: 0 },
-    full: { open: false, queue: [], total: 0, cur: 0, pos: 0, dur: 0, at: 0, dragging: false }
+    full: { open: false, queue: [], pos: 0, dur: 0, at: 0, dragging: false }
   };
 
   var $ = function (id) { return document.getElementById(id); };
-  // the version this page was loaded with (index.html adds ?v=...), so helper files load fresh after an update
-  var VERSION = (function () { var c = document.currentScript, m = c && /[?&]v=([^&]+)/.exec(c.src); return m ? m[1] : String(Date.now()); })();
-  function loadScript(name) { var sc = document.createElement('script'); sc.src = name + '?v=' + encodeURIComponent(VERSION); document.body.appendChild(sc); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function local(key, value) {
     try { if (value === undefined) { return localStorage.getItem(key); } localStorage.setItem(key, value); } catch (e) { return null; }
@@ -123,10 +97,9 @@
     openSheet('Colors', html);
   }
 
-  // ---- Rooms, sync sets, hidden rooms and saved room sets --------------------------------------
-  // state.players holds only the rooms shown in the remote (hidden rooms left out); state.allPlayers holds every connected one.
+  // ---- Rooms, sync sets and saved groups -----------------------------------------------------
   function player(id) { return state.players.filter(function (p) { return p.id === id; })[0]; }
-  function nameOf(id) { var p = player(id) || state.allPlayers.filter(function (q) { return q.id === id; })[0]; return p ? p.name : 'Unplugged room'; }
+  function nameOf(id) { var p = player(id); return p ? p.name : 'Unplugged room'; }
   function connected(id) { return !!player(id); }
   // All rooms currently playing in sync with this one (including itself), master first.
   function syncSet(id) {
@@ -136,172 +109,131 @@
     return set.filter(function (x, i) { return set.indexOf(x) === i && connected(x); });
   }
   function sameMembers(a, b) { return a.length === b.length && a.every(function (x) { return b.indexOf(x) >= 0; }); }
-  function songOf(id) { var st = state.status[id] || {}; var s = (st.playlist_loop && st.playlist_loop[0]) || {}; return s.title || st.current_title || ''; }
-  function hasMusic(id) { var st = state.status[id] || {}; return (st.mode === 'play' || st.mode === 'pause') && !!songOf(id); }
-  function listNames(ids) {
-    var n = ids.map(nameOf);
-    return n.length <= 3 ? n.join(' + ') : n.slice(0, 2).join(' + ') + ' + ' + (n.length - 2) + ' more';
+  function members(gi) { return (state.groups[gi].rooms || []).filter(connected); }
+  function groupLive(gi) {
+    var m = members(gi); if (!m.length) { return false; }
+    var set = syncSet(m[0]);
+    if (!m.every(function (x) { return set.indexOf(x) >= 0; })) { return false; }
+    var st = state.status[set[0]] || {};
+    return m.length > 1 || st.mode === 'play' || st.mode === 'pause';
   }
+  function groupForSet(set) {
+    if (set.length < 2) { return -1; }
+    for (var i = 0; i < state.groups.length; i++) { if (sameMembers(members(i), set)) { return i; } }
+    return -1;
+  }
+  function targetInfo(key) {
+    if (key && key.charAt(0) === 'g') {
+      var gi = Number(key.slice(1)), g = state.groups[gi], m = members(gi);
+      var master = groupLive(gi) ? syncSet(m[0])[0] : m[0];
+      return { key: key, name: g.name, rooms: m, group: gi, master: master, live: groupLive(gi) };
+    }
+    var id = key ? key.slice(2) : null;
+    return { key: key, name: nameOf(id), rooms: connected(id) ? [id] : [], group: -1, master: id, live: true };
+  }
+  function roomsText(info) { if (!info.rooms.length) { return 'No connected rooms'; } return info.group < 0 ? 'Single room' : info.rooms.map(nameOf).join(' + '); }
+  function defaultGroups() {
+    return [{ name: 'Whole house', rooms: state.players.map(function (p) { return p.id; }) },
+      { name: 'Group 2', rooms: [] }, { name: 'Group 3', rooms: [] }, { name: 'Group 4', rooms: [] }];
+  }
+  function loadGroups() {
+    return rpc('', ['pref', GROUPS_PREF, '?']).then(function (r) {
+      var g = null; try { g = JSON.parse(r._p2 || 'null'); } catch (e) { g = null; }
+      state.groups = (g && g.length === 4) ? g : defaultGroups();
+    }).catch(function () { state.groups = defaultGroups(); });
+  }
+  function saveGroups() { return rpc('', ['pref', GROUPS_PREF, JSON.stringify(state.groups)]).catch(fail); }
+  function setTarget(key) { state.target = key; local('hr.target', key); }
 
-  // Saved room sets (house-wide): [{ name, rooms: [player ids] }]. Version 2.1 kept four "groups"; those move over once.
-  function parsePref(r) { var v = null; try { v = JSON.parse((r && r._p2) || 'null'); } catch (e) { v = null; } return v; }
-  function loadSets() {
-    return rpc('', ['pref', SETS_PREF, '?']).then(function (r) {
-      var v = parsePref(r);
-      if (Array.isArray(v)) { state.sets = v; return; }
-      return rpc('', ['pref', GROUPS_PREF, '?']).then(function (g) {
-        var old = parsePref(g) || [];
-        // "Whole house" was 2.1's built-in first group; Play to now has an All rooms button instead
-        state.sets = old.filter(function (x) { return x && x.rooms && x.rooms.length > 1 && x.name !== 'Whole house'; }).map(function (x) { return { name: x.name, rooms: x.rooms }; });
-        return saveSets();
+  // ---- Playing music in the Play to place ------------------------------------------------------
+  // Rooms that would have to leave other music, so we can ask first.
+  function clashesFor(info) {
+    var out = [];
+    info.rooms.forEach(function (id) {
+      var set = syncSet(id);
+      var others = set.filter(function (x) { return info.rooms.indexOf(x) < 0; });
+      var playing = (state.status[set[0]] || {}).mode === 'play';
+      if (others.length && playing) { out.push({ room: nameOf(id), with: others.map(nameOf).join(' + '), alone: info.group < 0 }); }
+    });
+    // rooms playing along with an already-linked group that are not part of it
+    if (info.rooms.length && info.group >= 0 && info.live) {
+      syncSet(info.master).forEach(function (x) {
+        if (info.rooms.indexOf(x) < 0 && (state.status[x] || {}).mode === 'play') { out.push({ room: nameOf(x), leaving: true }); }
       });
-    }).catch(function () { if (!state.sets) { state.sets = []; } });
-  }
-  function saveSets() { return rpc('', ['pref', SETS_PREF, JSON.stringify(state.sets)]).catch(fail); }
-  function setFor(rooms) {
-    for (var i = 0; i < state.sets.length; i++) {
-      var m = (state.sets[i].rooms || []).filter(connected);
-      if (m.length > 1 && sameMembers(m, rooms)) { return state.sets[i]; }
     }
-    return null;
-  }
-  function loadHidden() {
-    return rpc('', ['pref', HIDDEN_ROOMS_PREF, '?']).then(function (r) { var v = parsePref(r); state.hidden = Array.isArray(v) ? v : []; })
-      .catch(function () { /* keep what we had */ });
-  }
-
-  // ---- Play to: the rooms this phone is playing to ----------------------------------------------
-  // state.target = { rooms: [ids], follow: bool, title: last song seen }.
-  // follow: the target is "the music I'm listening to": if other rooms join or leave that music, the target follows it.
-  // When you pick rooms in Play to without bringing music, follow is off until you play something there.
-  function setTarget(rooms, follow) {
-    state.target = { rooms: rooms.slice(), follow: !!follow, title: state.target ? state.target.title : '' };
-    local('hr.target2', JSON.stringify(state.target));
-  }
-  function loadTarget() {
-    var t = null; try { t = JSON.parse(local('hr.target2') || 'null'); } catch (e) { t = null; }
-    if (t && Array.isArray(t.rooms)) { state.target = t; return; }
-    var old = local('hr.target'); // version 2.1: "p:<id>" for one room, "g<n>" for a group
-    state.target = { rooms: old && old.indexOf('p:') === 0 ? [old.slice(2)] : [], follow: true, title: '' };
-  }
-  function targetInfo() {
-    var rooms = ((state.target && state.target.rooms) || []).filter(connected);
-    var set = rooms.length ? syncSet(rooms[0]) : [];
-    var together = rooms.length > 0 && sameMembers(set, rooms);
-    var master = together ? set[0] : rooms[0];
-    var saved = rooms.length > 1 ? setFor(rooms) : null;
-    return { rooms: rooms, master: master, live: together && hasMusic(master), name: rooms.length ? (saved ? saved.name : listNames(rooms)) : 'No room picked' };
-  }
-  // Keep a following target in step with what the other phone did: rooms that joined our music are added,
-  // rooms that were taken away to play something else are dropped.
-  function reconcileTarget() {
-    var t = state.target;
-    if (!t) { return; }
-    var rooms = t.rooms.filter(connected);
-    if (!rooms.length) {
-      var playingRoom = state.players.filter(function (p) { return hasMusic(p.id) && (state.status[p.id] || {}).mode === 'play'; })[0] || state.players[0];
-      if (playingRoom) { setTarget(hasMusic(playingRoom.id) ? syncSet(playingRoom.id) : [playingRoom.id], true); }
-      return;
-    }
-    if (!t.follow) { return; }
-    var best = null;
-    rooms.forEach(function (id) {
-      var set = syncSet(id), m = set[0];
-      if (!hasMusic(m)) { return; }
-      var score = (t.title && songOf(m) === t.title ? 100 : 0) + set.filter(function (x) { return rooms.indexOf(x) >= 0; }).length;
-      if (!best || score > best.score) { best = { set: set, score: score }; }
-    });
-    if (best && !sameMembers(best.set, t.rooms)) { setTarget(best.set, true); }
-  }
-
-  // ---- Playing music in the Play to rooms ------------------------------------------------------------
-  // Rooms in `rooms` that are playing other music along with rooms outside `rooms`, so we can ask first.
-  function clashesFor(rooms, except) {
-    var out = [], seen = {};
-    rooms.forEach(function (id) {
-      if (except && except.indexOf(id) >= 0) { return; }
-      var set = syncSet(id), others = set.filter(function (x) { return rooms.indexOf(x) < 0; });
-      if ((state.status[set[0]] || {}).mode !== 'play' || seen[id]) { return; }
-      seen[id] = true;
-      out.push({ room: nameOf(id), song: songOf(set[0]), with: others.length ? listNames(others) : '' });
-    });
     return out;
   }
-  function confirmClashes(clashes, title) {
+  function confirmClashes(clashes) {
     if (!clashes.length) { return Promise.resolve(true); }
     return new Promise(function (resolve) {
       var html = '<div class="warnbox">' + clashes.map(function (c) {
-        return '<b>' + esc(c.room) + '</b> is playing ' + (c.song ? '“' + esc(c.song) + '”' : 'other music') + (c.with ? ' with ' + esc(c.with) : '') + '.';
-      }).join('<br>') + '</div><p>' + (clashes.length === 1 ? 'It switches' : 'They switch') + ' to your music. Any other rooms keep playing what they were playing.</p>' +
-        '<div class="actions"><button class="btn go" type="button" id="mvGo">Switch</button><button class="btn" type="button" id="mvNo">Cancel</button></div>';
-      openSheet(title || 'Take over these rooms?', html);
+        if (c.leaving) { return '<b>' + esc(c.room) + '</b> is playing along and will stop.'; }
+        return '<b>' + esc(c.room) + '</b> is playing with ' + esc(c.with) + (c.alone ? ' and will leave them to play on its own.' : ' and will move here.');
+      }).join('<br>') + '</div><p>The other rooms keep playing.</p>' +
+        '<div class="actions"><button class="btn go" type="button" id="mvGo">Move and play</button><button class="btn" type="button" id="mvNo">Cancel</button></div>';
+      openSheet(clashes.length === 1 && clashes[0].alone ? 'Play on its own?' : 'Move rooms?', html);
       $('mvGo').onclick = function () { closeSheet(); resolve(true); };
       $('mvNo').onclick = function () { closeSheet(); resolve(false); };
     });
   }
-  // Link the rooms so they play as one; returns the room to send music to.
+  // Link (or split off) the rooms so the target plays as one; returns the room to send music to.
   // In LMS, a room that leaves a sync group stops on its own and the rest keep playing (StreamingController::unsync).
-  function prepare(rooms) {
-    var set0 = syncSet(rooms[0]);
-    if (sameMembers(set0, rooms)) { return Promise.resolve(set0[0]); }
-    var jobs = [], leaving = {}, master = rooms[0];
-    rooms.forEach(function (x) {
-      var set = syncSet(x);
-      if (set.some(function (y) { return rooms.indexOf(y) < 0; })) { leaving[x] = true; jobs.push(function () { return rpc(x, ['sync', '-']); }); }
-    });
-    var masterSet = leaving[master] ? [master] : syncSet(master);
-    rooms.forEach(function (x) {
-      if (x === master || (!leaving[x] && masterSet.indexOf(x) >= 0)) { return; }
-      jobs.push(function () { return rpc(master, ['sync', x]); });
-    });
+  function prepare(info) {
+    var jobs = [], rooms = info.rooms;
+    if (info.group < 0) {
+      // single room: just take it out of any group
+      if (syncSet(info.master).length > 1) { jobs.push(function () { return rpc(info.master, ['sync', '-']); }); }
+      return seq(jobs).then(function () { return info.master; });
+    }
+    var master = info.master;
+    if (info.live) {
+      // group already linked: only rooms that joined it from outside leave
+      syncSet(master).forEach(function (x) { if (rooms.indexOf(x) < 0) { jobs.push(function () { return rpc(x, ['sync', '-']); }); } });
+    } else {
+      // take each of our rooms out of any group that has other rooms in it, then link them up
+      rooms.forEach(function (x) {
+        var set = syncSet(x);
+        if (set.some(function (y) { return rooms.indexOf(y) < 0; })) { jobs.push(function () { return rpc(x, ['sync', '-']); }); }
+      });
+      rooms.forEach(function (x) { if (x !== master) { jobs.push(function () { return rpc(master, ['sync', x]); }); } });
+    }
     return seq(jobs).then(function () { return master; });
   }
   // cmds: list of LMS commands to send to the room(s), in order.
   function playTo(cmds, label) {
-    var info = targetInfo();
-    if (!info.rooms.length) { openChooser(); return Promise.resolve(); }
-    return confirmClashes(clashesFor(info.rooms, info.live ? syncSet(info.master) : null)).then(function (ok) {
+    var info = targetInfo(state.target);
+    if (!info.rooms.length) { toast(info.name + ' has no connected rooms. Pick another Play to.', true); return Promise.resolve(); }
+    return confirmClashes(clashesFor(info)).then(function (ok) {
       if (!ok) { return; }
-      return prepare(info.rooms).then(function (master) {
+      return prepare(info).then(function (master) {
         return seq(cmds.map(function (c) { return function () { return rpc(master, c); }; }));
       }).then(function () {
-        setTarget(info.rooms, true);
-        toast((label || 'Playing') + ' in ' + info.name);
+        toast((label || 'Playing') + ' in ' + info.name + (info.rooms.length > 1 ? ' (' + info.rooms.length + ' rooms)' : ''));
         setTimeout(refresh, 500);
       });
     }).catch(fail);
   }
-  // Move the music playing in `from` (a sync set) to `rooms`: new rooms join it first (so the song carries on),
-  // then rooms that aren't wanted any more leave it and stop.
-  function moveMusic(from, rooms) {
-    var master = from[0];
-    var add = rooms.filter(function (x) { return from.indexOf(x) < 0; });
-    var drop = from.filter(function (x) { return rooms.indexOf(x) < 0; });
-    return confirmClashes(clashesFor(add), 'Move your music here?').then(function (ok) {
-      if (!ok) { return false; }
-      var jobs = [];
-      add.forEach(function (x) { if (syncSet(x).length > 1) { jobs.push(function () { return rpc(x, ['sync', '-']); }); } });
-      add.forEach(function (x) { jobs.push(function () { return rpc(master, ['sync', x]); }); });
-      drop.forEach(function (x) { jobs.push(function () { return rpc(x, ['sync', '-']); }); jobs.push(function () { return rpc(x, ['stop']); }); });
-      return seq(jobs).then(function () { return true; });
-    });
-  }
 
   // ---- Rooms tab -------------------------------------------------------------------------------
-  function inTarget(id) { return !!state.target && state.target.rooms.indexOf(id) >= 0; }
+  function roomContext(id) {
+    var set = syncSet(id), gi = groupForSet(set);
+    if (gi >= 0) { return { key: 'g' + gi, tag: 'with ' + state.groups[gi].name }; }
+    if (set.length > 1) { return { key: 'p:' + id, tag: 'with ' + set.filter(function (x) { return x !== id; }).map(nameOf).join(' + ') }; }
+    return { key: 'p:' + id, tag: '' };
+  }
   function renderRooms() {
     if (isDragging()) { return; }
     var playing = 0, html = '';
     state.players.forEach(function (p) {
       var st = state.status[p.id] || {}, song = (st.playlist_loop && st.playlist_loop[0]) || {};
-      var title = song.title || st.current_title || '', on = st.mode === 'play', set = syncSet(p.id);
-      var vol = shownVol(p.id), muted = !!state.muted[p.id], isTarget = inTarget(p.id);
-      var tag = set.length > 1 ? 'with ' + listNames(set.filter(function (x) { return x !== p.id; })) : '';
+      var title = song.title || st.current_title || '', on = st.mode === 'play', ctx = roomContext(p.id);
+      var vol = Math.max(0, Math.round(Math.abs(Number(st['mixer volume'] || 0)))), muted = !!state.muted[p.id];
       if (on) { playing++; }
+      var isTarget = state.target === ctx.key;
       html += '<section class="rm' + (isTarget ? ' target' : '') + '" aria-label="' + esc(p.name) + '"><div class="rm-head">';
       html += '<div class="rm-art" style="' + (title ? 'background-image:url(\'' + esc(currentCover(p.id, 100, title)) + '\')' : '') + '"></div>';
       html += '<button class="rm-main" type="button" data-pickroom="' + esc(p.id) + '"><div class="rm-name">' + esc(p.name) +
-        (tag ? '<span class="tag">' + esc(tag) + '</span>' : '') + (isTarget ? '<span class="tag pt">Play to</span>' : '') + '</div>';
+        (ctx.tag ? '<span class="tag">' + esc(ctx.tag) + '</span>' : '') + (isTarget ? '<span class="tag pt">Play to</span>' : '') + '</div>';
       html += '<div class="rm-song">' + (title ? '<b>' + esc(title) + '</b>' + (song.artist ? ' · ' + esc(song.artist) : '') + (st.mode === 'pause' ? ' (paused)' : '') : 'Nothing playing') + '</div></button>';
       html += '<button class="icon-btn' + (on ? ' on' : '') + '" type="button" data-rpp="' + esc(p.id) + '"' + (title ? '' : ' disabled') + ' aria-label="' + (on ? 'Pause ' : 'Play ') + esc(p.name) + '">' + (on ? ICONS.pause : ICONS.play) + '</button></div>';
       html += '<div class="vol"><button class="icon-btn' + (muted ? ' muted' : '') + '" type="button" data-mute="' + esc(p.id) + '" aria-pressed="' + muted + '" aria-label="' + (muted ? 'Unmute ' : 'Mute ') + esc(p.name) + '">' + (muted ? ICONS.muted : ICONS.volLow) + '</button>';
@@ -312,6 +244,7 @@
     $('houseSum').innerHTML = playing ? '<b>' + playing + ' of ' + state.players.length + '</b> rooms playing' : 'Nothing playing';
     $('stopAll').disabled = !playing;
   }
+  function isDragging() { var a = document.activeElement; return a && a.type === 'range'; }
 
   var stopArmed = null;
   function onStopAll() {
@@ -325,201 +258,134 @@
     Promise.all(state.players.map(function (p) { return rpc(p.id, ['stop']); }))
       .then(function () { toast('Stopped in every room'); setTimeout(refresh, 400); }).catch(fail);
   }
-  // Tapping a room on Rooms switches you to that room and what it's playing.
   function onRoomsClick(e) {
     var b = e.target.closest('button'); if (!b) { return; }
     var d = b.dataset;
-    if (d.pickroom) {
-      var set = syncSet(d.pickroom);
-      if (hasMusic(set[0])) { setTarget(set, true); render(); openFull(); } else { setTarget([d.pickroom], false); showTab('music'); }
-      return;
-    }
+    if (d.pickroom) { setTarget(roomContext(d.pickroom).key); showTab('music'); toast('Pick music for ' + targetInfo(state.target).name); return; }
     if (d.rpp) { var st = state.status[d.rpp] || {}; rpc(d.rpp, st.mode === 'play' ? ['pause', '1'] : ['pause', '0']).then(function () { setTimeout(refresh, 300); }).catch(fail); return; }
     if (d.mute) { var m = !state.muted[d.mute]; state.muted[d.mute] = m; renderRooms(); rpc(d.mute, ['mixer', 'muting', m ? 1 : 0]).then(function () { toast((m ? 'Muted ' : 'Unmuted ') + nameOf(d.mute)); }).catch(fail); }
   }
 
-  // ---- Volume: smooth while dragging -----------------------------------------------------------------
-  // While a finger is on a slider the screen isn't redrawn (that made sliders jump back), changes are sent
-  // a few times a second, and the value you set is shown until the server has caught up.
-  var VOL_SEND_MS = 150, VOL_HOLD_MS = 3000;
-  var slider = { el: null, until: 0 }, pendingVol = {};
-  function isDragging() {
-    var a = document.activeElement;
-    return !!slider.el || Date.now() < slider.until || (a && a.type === 'range');
+  // ---- Groups tab ------------------------------------------------------------------------------
+  function renderGroups() {
+    if (isDragging() || document.querySelector('.g-name-input')) { return; }
+    var html = '';
+    state.groups.forEach(function (g, i) {
+      var key = 'g' + i, m = members(i), live = groupLive(i), master = live ? syncSet(m[0])[0] : null;
+      var st = master ? (state.status[master] || {}) : {}, song = (st.playlist_loop && st.playlist_loop[0]) || {};
+      html += '<section class="group' + (live ? ' live' : '') + (state.target === key ? ' target' : '') + '" aria-label="' + esc(g.name) + '">';
+      html += '<div class="g-head"><span class="g-slot">' + (i + 1) + '</span><button class="g-name" type="button" data-rename="' + i + '" aria-label="Rename ' + esc(g.name) + '">' + esc(g.name) + '</button>';
+      html += '<span class="badge' + (live ? ' live' : '') + '">' + (live ? (st.mode === 'play' ? 'Playing' : 'Paused') : 'Off') + '</span></div><div class="zones">';
+      if (!(g.rooms || []).length) { html += '<span class="zone off">No rooms yet</span>'; }
+      (g.rooms || []).forEach(function (id) {
+        if (!connected(id)) { html += '<span class="zone off">Unplugged room</span>'; return; }
+        var set = syncSet(id), away = !live && set.length > 1;
+        html += '<span class="zone' + (away ? ' away' : '') + '">' + esc(nameOf(id)) + (away ? ' · with ' + esc(set.filter(function (x) { return x !== id; }).map(nameOf).join(' + ')) : '') + '</span>';
+      });
+      html += '</div>';
+      if (live && song.title) { html += '<div class="now"><b>' + esc(song.title) + '</b>' + (song.artist ? ' · ' + esc(song.artist) : '') + '</div>'; }
+      html += '<div class="g-actions"><button class="btn primary" type="button" data-pickmusic="' + i + '"' + (m.length ? '' : ' disabled') + '>Choose music</button>';
+      if (live) { html += '<button class="btn" type="button" data-stopgroup="' + i + '">Stop</button>'; }
+      html += '<button class="btn" type="button" data-edit="' + i + '">Edit rooms</button></div>';
+      if (live && m.length > 1) {
+        var vols = m.map(function (id) { return Math.abs(Number((state.status[id] || {})['mixer volume'] || 0)); });
+        var avg = Math.round(vols.reduce(function (a, b) { return a + b; }, 0) / vols.length);
+        html += '<div class="vol"><label class="master" for="gv-' + i + '">All rooms</label><input id="gv-' + i + '" type="range" min="0" max="100" value="' + avg + '" data-gvol="' + i + '" data-start="' + avg + '"><output>' + avg + '</output></div>';
+        if (state.expanded[i]) {
+          m.forEach(function (id, k) {
+            html += '<div class="vol"><label for="gr-' + i + '-' + k + '">' + esc(nameOf(id)) + '</label><input id="gr-' + i + '-' + k + '" type="range" min="0" max="100" value="' + vols[k] + '" data-vol="' + esc(id) + '"><output>' + vols[k] + '</output></div>';
+          });
+        }
+        html += '<button class="more" type="button" data-expand="' + i + '">' + (state.expanded[i] ? 'Hide room volumes ▴' : 'Room volumes ▾') + '</button>';
+      }
+      html += '</section>';
+    });
+    $('groups').innerHTML = html;
   }
-  function serverVol(id) { return Math.max(0, Math.round(Math.abs(Number((state.status[id] || {})['mixer volume'] || 0)))); }
-  function shownVol(id) { var p = pendingVol[id]; return p && Date.now() < p.until ? p.v : serverVol(id); }
-  function sendVol(id, v) {
-    v = Math.max(0, Math.min(100, Math.round(v)));
-    pendingVol[id] = { v: v, until: Date.now() + VOL_HOLD_MS };
-    return rpc(id, ['mixer', 'volume', String(v)]).catch(fail);
+  function openEditGroup(i) {
+    var g = state.groups[i], html = '<p>Pick the rooms in this group. One room or all of them.</p>';
+    state.players.forEach(function (p) {
+      var set = syncSet(p.id);
+      html += '<label class="check"><input type="checkbox" value="' + esc(p.id) + '" id="ge-' + esc(p.id) + '"' + ((g.rooms || []).indexOf(p.id) >= 0 ? ' checked' : '') + '> ' + esc(p.name) +
+        (set.length > 1 ? '<small>playing with ' + esc(set.filter(function (x) { return x !== p.id; }).map(nameOf).join(' + ')) + '</small>' : '') + '</label>';
+    });
+    var offline = (g.rooms || []).filter(function (id) { return !connected(id); });
+    if (offline.length) { html += '<p style="margin-top:10px">This group also includes ' + offline.length + ' room' + (offline.length > 1 ? 's that are' : ' that is') + ' not connected right now. ' + (offline.length > 1 ? 'They stay' : 'It stays') + ' in the group.</p>'; }
+    html += '<div class="actions"><button class="btn" type="button" id="geAll">All rooms</button><button class="btn primary" type="button" id="geDone">Done</button></div>';
+    openSheet(g.name, html);
+    $('geAll').onclick = function () { Array.prototype.forEach.call($('sheetBody').querySelectorAll('input[type=checkbox]'), function (c) { c.checked = true; }); };
+    $('geDone').onclick = function () {
+      var picked = Array.prototype.filter.call($('sheetBody').querySelectorAll('input[type=checkbox]'), function (c) { return c.checked; }).map(function (c) { return c.value; });
+      g.rooms = picked.concat(offline);
+      closeSheet(); saveGroups().then(function () { render(); toast(g.name + ': ' + (picked.length ? picked.map(nameOf).join(', ') : 'no rooms')); });
+    };
   }
-  // One slider for several rooms moves each of them by the same amount from where they were when you touched it.
-  function volRooms(el) {
-    if (el.dataset.vol) { return [el.dataset.vol]; }
-    if (el.id === 'fVol') { return targetInfo().rooms; }
-    return [];
+  function renameGroup(i, btn) {
+    var input = document.createElement('input');
+    input.className = 'g-name-input'; input.value = state.groups[i].name; input.id = 'gn-' + i; input.maxLength = 24;
+    input.setAttribute('aria-label', 'Group name');
+    btn.replaceWith(input); input.focus(); input.select();
+    var done = false;
+    function finish() { if (done) { return; } done = true; var v = input.value.trim(); if (v && v !== state.groups[i].name) { state.groups[i].name = v; saveGroups(); } input.remove(); render(); }
+    input.addEventListener('blur', finish);
+    input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { input.blur(); } });
   }
-  function volStart(el) {
-    if (slider.el === el) { return; }
-    slider.el = el; slider.base = {}; slider.start = Number(el.value); slider.last = 0; slider.timer = null;
-    volRooms(el).forEach(function (id) { slider.base[id] = shownVol(id); });
+  function onGroupsClick(e) {
+    var b = e.target.closest('button'); if (!b) { return; }
+    var d = b.dataset;
+    if (d.rename !== undefined) { return renameGroup(Number(d.rename), b); }
+    if (d.edit !== undefined) { return openEditGroup(Number(d.edit)); }
+    if (d.expand !== undefined) { state.expanded[d.expand] = !state.expanded[d.expand]; return renderGroups(); }
+    if (d.pickmusic !== undefined) { setTarget('g' + d.pickmusic); showTab('music'); return toast('Pick music for ' + state.groups[d.pickmusic].name); }
+    if (d.stopgroup !== undefined) {
+      var m = members(Number(d.stopgroup)), master = syncSet(m[0])[0];
+      return rpc(master, ['stop']).then(function () { return seq(m.filter(function (x) { return x !== master; }).map(function (x) { return function () { return rpc(x, ['sync', '-']); }; })); })
+        .then(function () { toast(state.groups[d.stopgroup].name + ' stopped'); setTimeout(refresh, 400); }).catch(fail);
+    }
   }
-  function volApply(el) {
-    var rooms = volRooms(el);
-    if (el.dataset.vol) { rooms.forEach(function (id) { sendVol(id, Number(el.value)); }); return; }
-    var delta = Number(el.value) - slider.start;
-    rooms.forEach(function (id) { sendVol(id, (slider.base[id] !== undefined ? slider.base[id] : shownVol(id)) + delta); });
-  }
+  // Volume: a room slider sets that room; a group's "All rooms" slider moves every room by the same amount.
   function onVolInput(e) {
-    var t = e.target; if (t.type !== 'range' || !(t.dataset.vol || t.id === 'fVol')) { return; }
-    volStart(t);
-    if (t.nextElementSibling && t.nextElementSibling.tagName === 'OUTPUT') { t.nextElementSibling.textContent = t.value; }
-    var now = Date.now();
-    if (now - slider.last >= VOL_SEND_MS) { slider.last = now; volApply(t); }
-    else { clearTimeout(slider.timer); slider.timer = setTimeout(function () { slider.last = Date.now(); volApply(t); }, VOL_SEND_MS); }
+    var t = e.target; if (t.type !== 'range') { return; }
+    if (t.nextElementSibling) { t.nextElementSibling.textContent = t.value; }
   }
-  function onVolEnd(e) {
-    var t = e.target; if (t.type !== 'range' || !(t.dataset.vol || t.id === 'fVol')) { return; }
-    volStart(t); clearTimeout(slider.timer); volApply(t);
-    slider.el = null; slider.until = Date.now() + 800;
+  function onVolChange(e) {
+    var t = e.target; if (t.type !== 'range') { return; }
+    if (t.dataset.vol) { rpc(t.dataset.vol, ['mixer', 'volume', String(t.value)]).then(function () { setTimeout(refresh, 300); }).catch(fail); }
+    if (t.dataset.gvol !== undefined) {
+      var delta = Number(t.value) - Number(t.dataset.start);
+      Promise.all(members(Number(t.dataset.gvol)).map(function (id) {
+        var v = Math.max(0, Math.min(100, Math.abs(Number((state.status[id] || {})['mixer volume'] || 0)) + delta));
+        return rpc(id, ['mixer', 'volume', String(Math.round(v))]);
+      })).then(function () { setTimeout(refresh, 300); }).catch(fail);
+    }
     t.blur();
-    setTimeout(refresh, 400);
   }
-  function onPointerDown(e) { var t = e.target; if (t && t.type === 'range' && (t.dataset.vol || t.id === 'fVol')) { volStart(t); } }
-  function onPointerUp() { if (slider.el) { slider.until = Date.now() + 800; slider.el = null; } }
 
   // ---- Play to chooser ---------------------------------------------------------------------------
-  // Single: tap one room. Multi: tick rooms (or tap a saved set), then Done.
-  // If music is playing where you are now, it moves to the rooms you pick (Move what's playing).
-  var chooser = null;
-  function getMode() { return local('hr.ptmode') === 'multi' ? 'multi' : 'single'; }
   function openChooser() {
-    var info = targetInfo();
-    chooser = { picked: info.rooms.slice(), move: info.live, from: info.live ? syncSet(info.master) : null, song: info.live ? songOf(info.master) : '', editing: false, naming: false };
-    renderChooser();
-    loadSets().then(function () { if (chooser && !$('sheet').hidden) { renderChooser(); } });
-  }
-  function renderChooser() {
-    if (!chooser) { return; }
-    var multi = getMode() === 'multi', c = chooser, html = '';
-    html += '<div class="pt-top"><button class="modebtn" type="button" data-ptmode="1" aria-label="' + (multi ? 'Multi: pick several rooms. Tap for Single' : 'Single: pick one room. Tap for Multi') + '">' +
-      '<b>' + (multi ? 'Multi' : 'Single') + '</b><small>' + (multi ? 'Pick several rooms' : 'Pick one room') + ' · tap to switch</small></button></div>';
-    if (c.from) {
-      html += '<label class="check movecheck"><input type="checkbox" id="ptMove"' + (c.move ? ' checked' : '') + '> <span>Move what\'s playing<small>“' + esc(c.song) + '” in ' + esc(listNames(c.from)) + '</small></span></label>';
-    }
-    if (multi) {
-      html += '<div class="section">Saved rooms</div><div class="sets">';
-      state.sets.forEach(function (s, i) {
-        var m = (s.rooms || []).filter(connected), on = m.length > 0 && sameMembers(m, c.picked);
-        html += '<button class="setchip' + (on ? ' on' : '') + (c.editing ? ' editing' : '') + '" type="button" data-' + (c.editing ? 'delset' : 'set') + '="' + i + '"' + (m.length ? '' : (c.editing ? '' : ' disabled')) + '>' +
-          esc(s.name) + '<small>' + (m.length ? m.length + ' rooms' : 'not connected') + '</small>' + (c.editing ? '<span class="x" aria-label="Delete">✕</span>' : '') + '</button>';
-      });
-      html += '<button class="setchip" type="button" data-allrooms="1">All rooms<small>' + state.players.length + ' rooms</small></button></div>';
-      if (c.naming) {
-        html += '<form class="savebox" id="ptSaveForm"><input type="text" id="ptSaveName" maxlength="24" placeholder="Name, e.g. Downstairs" aria-label="Name for these rooms" enterkeyhint="done"><button class="btn primary" type="submit">Save</button></form>';
-      } else {
-        html += '<div class="setlinks">' + (c.picked.length > 1 && !setFor(c.picked) ? '<button class="link" type="button" data-saveset="1">Save these rooms…</button>' : '') +
-          (state.sets.length ? '<button class="link" type="button" data-editsets="1">' + (c.editing ? 'Done editing' : 'Edit saved') + '</button>' : '') + '</div>';
-      }
-    }
-    html += '<div class="section">Rooms</div>';
-    state.players.forEach(function (p) {
-      var set = syncSet(p.id), music = hasMusic(set[0]), on = (state.status[set[0]] || {}).mode === 'play', picked = c.picked.indexOf(p.id) >= 0;
-      var sub = music ? (on ? 'Playing ' : 'Paused: ') + '“' + songOf(set[0]) + '”' + (set.length > 1 ? ' with ' + listNames(set.filter(function (x) { return x !== p.id; })) : '') : 'Nothing playing';
-      html += '<button class="pick' + (multi ? ' multi' : '') + (picked ? ' picked' : '') + '" type="button" data-room="' + esc(p.id) + '" aria-pressed="' + picked + '"><span class="dot' + (on ? ' on' : '') + '"></span><span class="label"><div>' + esc(p.name) + '</div><div class="sub">' + esc(sub) + '</div></span>' +
-        '<span class="tick">' + (multi ? '<span class="box">' + (picked ? '✓' : '') + '</span>' : (picked ? '✓' : '')) + '</span></button>';
+    var html = '<p>Music you pick will play here.</p><div class="section">Groups</div>';
+    state.groups.forEach(function (g, i) {
+      var key = 'g' + i, m = members(i), live = groupLive(i);
+      html += '<button class="pick" type="button" data-target="' + key + '"' + (m.length ? '' : ' disabled') + '><span class="dot' + (live ? ' on' : '') + '"></span><span class="label"><div>' + esc(g.name) +
+        '</div><div class="sub">' + (m.length ? esc(m.map(nameOf).join(' + ')) : 'No connected rooms') + (live ? ' · playing' : '') + '</div></span><span class="tick">' + (state.target === key ? '✓' : '') + '</span></button>';
     });
-    if (!state.players.length) { html += '<p class="empty">No rooms are connected.</p>'; }
-    if (multi) {
-      html += '<div class="pt-foot"><button class="btn primary" type="button" data-ptdone="1"' + (c.picked.length ? '' : ' disabled') + '>' +
-        (c.picked.length ? 'Done · ' + c.picked.length + (c.picked.length === 1 ? ' room' : ' rooms') : 'Pick rooms') + '</button></div>';
-    }
-    var keepScroll = $('sheet').hidden ? 0 : $('sheet').querySelector('.panel').scrollTop;
+    html += '<div class="section">Single rooms</div>';
+    state.players.forEach(function (p) {
+      var key = 'p:' + p.id, set = syncSet(p.id), on = (state.status[p.id] || {}).mode === 'play';
+      html += '<button class="pick" type="button" data-target="' + esc(key) + '"><span class="dot' + (on ? ' on' : '') + '"></span><span class="label"><div>' + esc(p.name) + '</div><div class="sub">' +
+        (set.length > 1 ? 'Now playing with ' + esc(set.filter(function (x) { return x !== p.id; }).map(nameOf).join(' + ')) : (on ? 'Playing on its own' : 'On its own')) + '</div></span><span class="tick">' + (state.target === key ? '✓' : '') + '</span></button>';
+    });
     openSheet('Play to', html);
-    $('sheet').querySelector('.panel').scrollTop = keepScroll;
-    var form = $('ptSaveForm');
-    if (form) { $('ptSaveName').focus(); }
-  }
-  function onChooserClick(e) {
-    if (!chooser) { return false; }
-    var b = e.target.closest('button, input'); if (!b) { return false; }
-    var d = b.dataset, c = chooser;
-    if (b.id === 'ptMove') { c.move = b.checked; return true; }
-    if (d.ptmode) { local('hr.ptmode', getMode() === 'multi' ? 'single' : 'multi'); c.editing = false; c.naming = false; renderChooser(); return true; }
-    if (d.room) {
-      if (getMode() === 'single') { applyChoice([d.room]); return true; }
-      var i = c.picked.indexOf(d.room);
-      if (i >= 0) { c.picked.splice(i, 1); } else { c.picked.push(d.room); }
-      c.naming = false; renderChooser(); return true;
-    }
-    if (d.set !== undefined) { c.picked = (state.sets[Number(d.set)].rooms || []).filter(connected); renderChooser(); return true; }
-    if (d.allrooms) { c.picked = state.players.map(function (p) { return p.id; }); renderChooser(); return true; }
-    if (d.editsets) { c.editing = !c.editing; renderChooser(); return true; }
-    if (d.delset !== undefined) {
-      var s = state.sets[Number(d.delset)];
-      state.sets.splice(Number(d.delset), 1); saveSets(); toast('Removed ' + s.name);
-      if (!state.sets.length) { c.editing = false; }
-      renderChooser(); return true;
-    }
-    if (d.saveset) { c.naming = true; renderChooser(); return true; }
-    if (d.ptdone) { if (c.picked.length) { applyChoice(c.picked); } return true; }
-    return false;
-  }
-  function onChooserSubmit(e) {
-    if (!chooser || e.target.id !== 'ptSaveForm') { return; }
-    e.preventDefault();
-    var name = $('ptSaveName').value.trim(); if (!name) { return; }
-    var rooms = chooser.picked.slice();
-    state.sets = state.sets.filter(function (s) { return s.name.toLowerCase() !== name.toLowerCase(); });
-    state.sets.push({ name: name, rooms: rooms });
-    chooser.naming = false;
-    saveSets().then(function () { toast('Saved ' + name + ': ' + listNames(rooms)); });
-    renderChooser();
-  }
-  function applyChoice(rooms) {
-    var c = chooser; chooser = null; closeSheet();
-    if (c && c.move && c.from && !sameMembers(c.from, rooms)) {
-      return moveMusic(c.from, rooms).then(function (ok) {
-        if (!ok) { return; }
-        setTarget(rooms, true); render();
-        toast('Moved to ' + (setFor(rooms) ? setFor(rooms).name : listNames(rooms)));
-        setTimeout(refresh, 600);
-      }).catch(fail);
-    }
-    setTarget(rooms, !!(c && c.move && c.from)); render();
   }
   function renderPlayTo() {
-    var info = targetInfo();
+    var info = targetInfo(state.target);
     $('ptWhere').textContent = info.name;
-    $('ptRooms').textContent = !info.rooms.length ? 'Tap to pick rooms' : (info.rooms.length === 1 ? 'Single room' : listNames(info.rooms));
-  }
-
-  // ---- Rooms shown (hide players you never use, such as TVs) ------------------------------------------
-  function openRoomsShown() {
-    var html = '<p>Untick rooms to hide them from the remote on every phone. Hidden rooms still work; they just aren\'t listed. To get rid of a speaker for good, switch it off in the LMS plugin that adds it (for example UPnP/DLNA Bridge).</p>';
-    state.allPlayers.forEach(function (p) {
-      html += '<label class="check"><input type="checkbox" value="' + esc(p.id) + '" id="rs-' + esc(p.id) + '"' + (state.hidden.indexOf(p.id) < 0 ? ' checked' : '') + '> ' + esc(p.name) + '</label>';
-    });
-    html += '<div class="actions"><button class="btn primary" type="button" id="rsDone">Save</button></div>';
-    openSheet('Rooms shown', html);
-    $('rsDone').onclick = function () {
-      var shownNow = {};
-      Array.prototype.forEach.call($('sheetBody').querySelectorAll('input[type=checkbox]'), function (c) { shownNow[c.value] = c.checked; });
-      // keep rooms hidden earlier that aren't connected right now
-      state.hidden = state.hidden.filter(function (id) { return shownNow[id] === undefined; })
-        .concat(Object.keys(shownNow).filter(function (id) { return !shownNow[id]; }));
-      closeSheet();
-      rpc('', ['pref', HIDDEN_ROOMS_PREF, JSON.stringify(state.hidden)]).then(function () {
-        toast(state.hidden.length ? state.hidden.length + (state.hidden.length === 1 ? ' room hidden' : ' rooms hidden') : 'All rooms shown');
-        refresh();
-      }).catch(fail);
-    };
+    $('ptRooms').textContent = roomsText(info);
   }
 
   // ---- Now-playing bar and full player -------------------------------------------------------------
   function npStatus() {
-    var info = targetInfo();
+    var info = targetInfo(state.target);
     if (!info.rooms.length || !info.live) { return { info: info, st: null }; }
     return { info: info, st: state.status[info.master] || null };
   }
@@ -527,7 +393,6 @@
     var n = npStatus(), st = n.st, song = st && st.playlist_loop && st.playlist_loop[0];
     var has = !!(song && (song.title || st.current_title));
     var title = has ? (song.title || st.current_title) : '';
-    if (has && state.target) { state.target.title = title; }
     $('npWhere').textContent = (has ? 'Playing in ' : 'Play to ') + n.info.name;
     $('npWhere').className = 'where' + (has && st.mode === 'play' ? '' : ' off');
     $('npSong').textContent = has ? title + (song.artist ? ' · ' + song.artist : '') : 'Nothing playing here. Pick some music.';
@@ -539,9 +404,8 @@
   function closeFull() { state.full.open = false; $('full').hidden = true; }
   function loadQueue() {
     var n = npStatus(); if (!n.st) { return; }
-    rpc(n.info.master, ['status', '-', UPNEXT + 1, 'tags:al']).then(function (r) {
+    rpc(n.info.master, ['status', '-', 4, 'tags:al']).then(function (r) {
       var base = Number(r.playlist_cur_index || 0);
-      state.full.total = Number(r.playlist_tracks || 0); state.full.cur = base;
       state.full.queue = (r.playlist_loop || []).slice(1).map(function (s, k) { return { title: s.title, artist: s.artist, index: base + k + 1 }; });
       renderFull();
     }).catch(function () { /* queue is optional */ });
@@ -562,20 +426,18 @@
     setPlayIcon($('fPlay'), st.mode === 'play');
     var sh = Number(st['playlist shuffle'] || 0), rp = Number(st['playlist repeat'] || 0);
     $('fShuffle').classList.toggle('on', sh > 0); $('fShuffle').setAttribute('aria-pressed', sh > 0);
-    $('fShuffle').setAttribute('aria-label', sh === 2 ? 'Shuffle albums' : (sh === 1 ? 'Shuffle songs' : 'Shuffle off'));
-    var alb = $('fShuffle').querySelector('.one'); if (sh === 2 && !alb) { $('fShuffle').insertAdjacentHTML('beforeend', '<span class="one">A</span>'); } if (sh !== 2 && alb) { alb.remove(); }
     $('fRepeat').classList.toggle('on', rp > 0); $('fRepeat').setAttribute('aria-pressed', rp > 0);
     $('fRepeat').setAttribute('aria-label', rp === 1 ? 'Repeat this song' : (rp === 2 ? 'Repeat all' : 'Repeat off'));
     var one = $('fRepeat').querySelector('.one'); if (rp === 1 && !one) { $('fRepeat').insertAdjacentHTML('beforeend', '<span class="one">1</span>'); } if (rp !== 1 && one) { one.remove(); }
-    if (slider.el !== $('fVol') && !isDragging()) {
-      var vols = n.info.rooms.map(shownVol);
+    if (document.activeElement !== $('fVol')) {
+      var vols = n.info.rooms.map(function (id) { return Math.abs(Number((state.status[id] || {})['mixer volume'] || 0)); });
       $('fVol').value = Math.round(vols.reduce(function (a, b) { return a + b; }, 0) / (vols.length || 1));
+      $('fVol').dataset.start = $('fVol').value;
     }
     $('fRooms').innerHTML = n.info.rooms.map(function (id) { return '<span>' + esc(nameOf(id)) + '</span>'; }).join('');
-    updateLyrics();
     $('fNextList').innerHTML = state.full.queue.length ? '<li class="h">Up next</li>' + state.full.queue.map(function (q) {
       return '<li><button class="row" type="button" data-jump="' + q.index + '"><span class="num">' + (q.index + 1) + '</span><span class="label"><div>' + esc(q.title) + '</div><div class="sub">' + esc(q.artist || '') + '</div></span></button></li>';
-    }).join('') + '<li><button class="link wholeq" type="button" data-openqueue="1">Whole queue · ' + state.full.total + (state.full.total === 1 ? ' song' : ' songs') + ' &rsaquo;</button></li>' : (state.full.total ? '<li><button class="link wholeq" type="button" data-openqueue="1">Queue · ' + state.full.total + (state.full.total === 1 ? ' song' : ' songs') + ' &rsaquo;</button></li>' : '');
+    }).join('') : '';
   }
   function syncPos() {
     var n = npStatus(); if (!n.st) { return; }
@@ -583,234 +445,12 @@
   }
   function tickPos() {
     var n = npStatus(); if (!state.full.open || !n.st || n.st.mode !== 'play' || state.full.dragging) { return; }
-    state.full.pos = Math.min(Number(n.st.duration || 1e9), state.full.pos + 1); state.full.at = Date.now();
+    state.full.pos = Math.min(Number(n.st.duration || 1e9), state.full.pos + 1);
     renderFull();
-  }
-
-  // ---- Lyrics in the full player (lyrics.js: from the music file, else LRCLIB) ------------------------------
-  // Timed lyrics highlight the line being sung and keep it in the middle; tap a line to jump there.
-  var lyr = { on: local('hr.lyrics') === '1', key: '', data: null, idx: -2, master: null };
-  function nowTime() {
-    var n = npStatus(), t = state.full.pos;
-    if (n.st && n.st.mode === 'play' && !state.full.dragging) { t += Math.min(1.5, (Date.now() - (state.full.at || Date.now())) / 1000); }
-    return t;
-  }
-  function updateLyrics() {
-    if (!state.full.open) { return; }
-    $('fLyrBtn').classList.toggle('on', lyr.on); $('fLyrBtn').setAttribute('aria-pressed', lyr.on);
-    $('fArt').hidden = lyr.on; $('fLyrics').hidden = !lyr.on; $('fLyrSrc').hidden = !lyr.on;
-    if (!lyr.on) { return; }
-    var n = npStatus(), st = n.st; if (!st) { return; }
-    var song = (st.playlist_loop && st.playlist_loop[0]) || {}, title = song.title || st.current_title || '';
-    var key = [title, song.artist, song.album].join('|');
-    $('fLyrBg').style.backgroundImage = title ? 'url(\'' + currentCover(n.info.master, 600, title) + '\')' : '';
-    if (key === lyr.key) { highlightLyrics(false); return; }
-    lyr.key = key; lyr.data = null; lyr.idx = -2; lyr.master = n.info.master;
-    $('fLyrScroll').innerHTML = '<p class="lyr-msg">Looking for lyrics…</p>'; $('fLyrSrc').textContent = '';
-    if (!window.HRLyrics) { lyr.key = ''; return; }
-    rpc(n.info.master, ['status', '-', 1, 'tags:aldw']).then(function (r) {
-      var s0 = (r.playlist_loop && r.playlist_loop[0]) || {};
-      return window.HRLyrics.get({ title: s0.title || title, artist: s0.artist || song.artist, album: s0.album || song.album, duration: Number(r.duration || s0.duration || 0), lyrics: s0.lyrics });
-    }).then(function (d) {
-      if (lyr.key !== key) { return; }
-      lyr.data = d; renderLyrics();
-    }).catch(function () { if (lyr.key === key) { lyr.data = null; renderLyrics(); } });
-  }
-  function renderLyrics() {
-    var d = lyr.data;
-    if (!d) { $('fLyrScroll').innerHTML = '<p class="lyr-msg">No lyrics found for this song.</p>'; $('fLyrSrc').textContent = ''; return; }
-    if (d.lines) {
-      $('fLyrScroll').innerHTML = '<div class="lyr-pad"></div>' + d.lines.map(function (l, i) { return '<p class="lyr-line" data-li="' + i + '">' + (esc(l.text) || '♪') + '</p>'; }).join('') + '<div class="lyr-pad"></div>';
-    } else {
-      $('fLyrScroll').innerHTML = '<div class="lyr-plain">' + d.plain.split(/\n/).map(function (l) { return '<p>' + (esc(l) || '&nbsp;') + '</p>'; }).join('') + '</div>';
-      $('fLyrScroll').scrollTop = 0;
-    }
-    $('fLyrSrc').textContent = 'Lyrics from ' + d.source + (d.lines ? ' · tap a line to jump there' : '');
-    lyr.idx = -2; highlightLyrics(true);
-  }
-  function highlightLyrics(jump) {
-    var d = lyr.data; if (!d || !d.lines || !lyr.on || !state.full.open) { return; }
-    var i = window.HRLyrics.lineAt(d.lines, nowTime());
-    if (i === lyr.idx && !jump) { return; }
-    var box = $('fLyrScroll'), old = box.querySelector('.lyr-line.now'); if (old) { old.classList.remove('now'); }
-    lyr.idx = i;
-    var el = i >= 0 ? box.querySelector('[data-li="' + i + '"]') : box.querySelector('[data-li="0"]');
-    if (i >= 0 && el) { el.classList.add('now'); }
-    if (el) { box.scrollTo({ top: el.offsetTop - box.clientHeight / 2 + el.offsetHeight / 2, behavior: jump ? 'auto' : 'smooth' }); }
-  }
-  function onLyricsClick(e) {
-    var p = e.target.closest('[data-li]'); if (!p || !lyr.data || !lyr.data.lines) { return; }
-    var t = lyr.data.lines[Number(p.dataset.li)].t;
-    state.full.pos = t; state.full.at = Date.now(); lyr.idx = -2;
-    cmdTarget(['time', Math.max(0, t - 0.2)]);
   }
   function cmdTarget(cmd, after) {
     var n = npStatus(); if (!n.st) { return; }
     rpc(n.info.master, cmd).then(function () { if (after) { after(); } setTimeout(function () { refresh().then(function () { syncPos(); loadQueue(); }); }, 350); }).catch(fail);
-  }
-
-  // ---- Add songs to one of your playlists (saved on stora) -----------------------------------------------------
-  function openAddToPlaylist(urls, what) {
-    if (!urls.length) { toast('Nothing to add.', true); return; }
-    openSheet('Add to playlist', '<p class="empty">Loading…</p>');
-    rpc('', ['playlists', 0, BIG, 'tags:u']).then(function (r) {
-      var lists = (r.playlists_loop || []).filter(function (p) { return !isSpotify(p.url); }).sort(function (a, b) { return String(a.playlist).localeCompare(String(b.playlist)); });
-      var html = '<p>Add ' + esc(what) + (urls.length > 1 ? ' (' + urls.length + ' songs)' : '') + ' to the end of:</p>' +
-        '<form class="savebox" id="newPlForm"><input type="text" id="newPlName" maxlength="60" placeholder="New playlist name" aria-label="New playlist name"><button class="btn primary" type="submit">Create</button></form>' +
-        lists.map(function (p) { return '<button class="pick" type="button" data-addpl="' + esc(p.id) + '" data-name="' + esc(p.playlist) + '"><span class="label"><div>' + esc(p.playlist) + '</div></span></button>'; }).join('');
-      $('sheetBody').innerHTML = html;
-      var addTo = function (id, name) {
-        closeSheet();
-        seq(urls.map(function (u) { return function () { return rpc('', ['playlists', 'edit', 'cmd:add', 'playlist_id:' + id, 'url:' + u]); }; }))
-          .then(function () { toast('Added to ' + name); homeLoaded = false; state.cache = {}; }).catch(fail);
-      };
-      Array.prototype.forEach.call($('sheetBody').querySelectorAll('[data-addpl]'), function (btn) { btn.onclick = function () { addTo(btn.dataset.addpl, btn.dataset.name); }; });
-      $('newPlForm').onsubmit = function (e) {
-        e.preventDefault();
-        var name = $('newPlName').value.trim(); if (!name) { return; }
-        rpc('', ['playlists', 'new', 'name:' + name]).then(function (res) { if (!res.playlist_id) { throw new Error('LMS did not create it'); } addTo(res.playlist_id, name); }).catch(fail);
-      };
-    }).catch(function (e) { $('sheetBody').innerHTML = '<p class="empty">Could not load playlists: ' + esc(e.message) + '</p>'; });
-  }
-  function addCurrentToPlaylist() {
-    var n = npStatus(); if (!n.st) { return; }
-    rpc(n.info.master, ['status', '-', 1, 'tags:u']).then(function (r) {
-      var s0 = (r.playlist_loop && r.playlist_loop[0]) || {};
-      openAddToPlaylist(s0.url ? [s0.url] : [], '“' + (s0.title || 'this song') + '”');
-    }).catch(fail);
-  }
-  // Drag ≡ in an edited playlist: same feel as the queue; letting go saves the move on stora.
-  var pdrag = null;
-  function plDragStart(e) {
-    var h = e.target.closest('[data-pldrag]'); if (!h) { return; }
-    e.preventDefault();
-    var li = h.closest('li'), rows = Array.prototype.slice.call($('plEdit').children);
-    try { h.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
-    pdrag = { li: li, rows: rows, from: rows.indexOf(li), to: rows.indexOf(li), y0: e.clientY, h: li.offsetHeight };
-    li.classList.add('dragging');
-  }
-  function plDragMove(e) {
-    var d = pdrag; if (!d) { return; }
-    e.preventDefault();
-    var dy = e.clientY - d.y0;
-    d.to = Math.max(0, Math.min(d.rows.length - 1, d.from + Math.round(dy / d.h)));
-    d.li.style.transform = 'translateY(' + dy + 'px)';
-    d.rows.forEach(function (r, i) {
-      if (r === d.li) { return; }
-      var shift = (d.to > d.from && i > d.from && i <= d.to) ? -d.h : ((d.to < d.from && i < d.from && i >= d.to) ? d.h : 0);
-      r.style.transform = shift ? 'translateY(' + shift + 'px)' : '';
-    });
-    if (e.clientY > window.innerHeight - 140) { window.scrollBy(0, 12); } else if (e.clientY < 90) { window.scrollBy(0, -12); }
-  }
-  function plDragEnd() {
-    var d = pdrag; if (!d) { return; }
-    pdrag = null;
-    d.rows.forEach(function (r) { r.style.transform = ''; });
-    d.li.classList.remove('dragging');
-    if (d.to === d.from) { return; }
-    var top = state.mstack[state.mstack.length - 1];
-    var moved = d.rows.splice(d.from, 1)[0]; d.rows.splice(d.to, 0, moved);
-    d.rows.forEach(function (r) { $('plEdit').appendChild(r); });
-    rpc('', ['playlists', 'edit', 'cmd:move', 'playlist_id:' + top.id, 'index:' + d.from, 'toindex:' + d.to]).then(function () { renderMusic(); }).catch(fail);
-  }
-
-  // ---- Queue screen: every song, tap to jump, ✕ to remove, drag ≡ to move, clear, save as playlist ----
-  var queue = { open: false, items: [], cur: 0, total: 0, at: 0, drag: null, first: false };
-  function openQueue() { if (!npStatus().st) { return; } queue.open = true; queue.first = true; $('queue').hidden = false; $('qList').innerHTML = '<li><p class="empty">Loading…</p></li>'; loadWholeQueue(); }
-  function closeQueue() { queue.open = false; $('queue').hidden = true; loadQueue(); }
-  function loadWholeQueue() {
-    var n = npStatus(); if (!n.st) { closeQueue(); return Promise.resolve(); }
-    queue.at = Date.now();
-    return rpc(n.info.master, ['status', 0, 2000, 'tags:al']).then(function (r) {
-      if (queue.drag) { return; }
-      queue.cur = Number(r.playlist_cur_index || 0);
-      queue.total = Number(r.playlist_tracks || 0);
-      queue.items = (r.playlist_loop || []).map(function (s, k) { return { title: s.title, artist: s.artist, album: s.album, index: s['playlist index'] !== undefined ? Number(s['playlist index']) : k }; });
-      renderQueue();
-    }).catch(fail);
-  }
-  function renderQueue() {
-    if (!queue.open || queue.drag) { return; }
-    var info = npStatus().info;
-    $('qPlace').textContent = info.name;
-    $('qSum').textContent = queue.total ? queue.total + (queue.total === 1 ? ' song' : ' songs') + ' · tap a song to play it, drag ≡ to move it' : 'The queue is empty.';
-    $('qList').innerHTML = queue.items.map(function (q, i) {
-      var cur = q.index === queue.cur;
-      return '<li class="qrow' + (cur ? ' current' : '') + '" data-qi="' + i + '">' +
-        '<span class="qhandle" data-qdrag="' + i + '" aria-hidden="true">≡</span>' +
-        '<button class="row qmain' + (cur ? ' playing' : '') + '" type="button" data-qjump="' + q.index + '"><span class="num">' + (cur ? '▶' : q.index + 1) + '</span><span class="label"><div>' + esc(q.title) + '</div><div class="sub">' + esc([q.artist, q.album].filter(Boolean).join(' — ')) + '</div></span></button>' +
-        '<button class="qdel" type="button" data-qdel="' + q.index + '" aria-label="Remove ' + esc(q.title) + '">✕</button></li>';
-    }).join('');
-    $('qSaveBtn').disabled = !queue.total; $('qClearBtn').disabled = !queue.total;
-    if (queue.first) {
-      queue.first = false;
-      var c = $('qList').querySelector('.current'); if (c) { c.scrollIntoView({ block: 'center' }); }
-    }
-  }
-  function qCmd(cmd, msg) {
-    var n = npStatus(); if (!n.st) { return; }
-    return rpc(n.info.master, cmd).then(function () { if (msg) { toast(msg); } return loadWholeQueue(); }).then(function () { setTimeout(refresh, 300); }).catch(fail);
-  }
-  function onQueueClick(e) {
-    var b = e.target.closest('button'); if (!b) { return; }
-    if (b.dataset.qjump !== undefined) { return qCmd(['playlist', 'index', Number(b.dataset.qjump)]); }
-    if (b.dataset.qdel !== undefined) {
-      var i = Number(b.dataset.qdel), li = b.closest('li'); if (li) { li.style.opacity = '.3'; }
-      return qCmd(['playlist', 'delete', i]);
-    }
-  }
-  var clearArmed = null;
-  function clearQueue() {
-    var b = $('qClearBtn');
-    if (!clearArmed) { b.textContent = 'Tap again to clear'; b.classList.add('armed'); clearArmed = setTimeout(function () { clearArmed = null; b.textContent = 'Clear queue'; b.classList.remove('armed'); }, 3000); return; }
-    clearTimeout(clearArmed); clearArmed = null; b.textContent = 'Clear queue'; b.classList.remove('armed');
-    var n = npStatus(); if (!n.st) { return; }
-    rpc(n.info.master, ['playlist', 'clear']).then(function () { toast('Queue cleared'); closeQueue(); closeFull(); setTimeout(refresh, 300); }).catch(fail);
-  }
-  function saveQueue() {
-    var n = npStatus(); if (!n.st) { return; }
-    var name = window.prompt('Save the queue as a playlist. Name:');
-    name = String(name || '').trim(); if (!name) { return; }
-    rpc(n.info.master, ['playlist', 'save', name]).then(function () {
-      toast('Saved as playlist “' + name + '” (in My Music)');
-      homeLoaded = false; state.cache = {};
-    }).catch(fail);
-  }
-  // Drag ≡: the row follows your finger, the others make room; letting go moves the song in LMS.
-  function qDragStart(e) {
-    var h = e.target.closest('[data-qdrag]'); if (!h) { return; }
-    e.preventDefault();
-    var li = h.closest('li'), rows = Array.prototype.slice.call($('qList').children);
-    try { h.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
-    queue.drag = { li: li, rows: rows, from: rows.indexOf(li), to: rows.indexOf(li), y0: e.clientY, h: li.offsetHeight, handle: h };
-    li.classList.add('dragging');
-  }
-  function qDragMove(e) {
-    var d = queue.drag; if (!d) { return; }
-    e.preventDefault();
-    var dy = e.clientY - d.y0;
-    d.to = Math.max(0, Math.min(d.rows.length - 1, d.from + Math.round(dy / d.h)));
-    d.li.style.transform = 'translateY(' + dy + 'px)';
-    d.rows.forEach(function (r, i) {
-      if (r === d.li) { return; }
-      var shift = (d.to > d.from && i > d.from && i <= d.to) ? -d.h : ((d.to < d.from && i < d.from && i >= d.to) ? d.h : 0);
-      r.style.transform = shift ? 'translateY(' + shift + 'px)' : '';
-    });
-    // scroll the screen when dragging near the top or bottom edge
-    var vh = window.innerHeight;
-    if (e.clientY > vh - 60) { $('queue').scrollTop += 12; } else if (e.clientY < 90) { $('queue').scrollTop -= 12; }
-  }
-  function qDragEnd() {
-    var d = queue.drag; if (!d) { return; }
-    queue.drag = null;
-    d.rows.forEach(function (r) { r.style.transform = ''; });
-    d.li.classList.remove('dragging');
-    if (d.to === d.from) { return; }
-    var from = queue.items[d.from].index, to = queue.items[d.to].index;
-    var moved = queue.items.splice(d.from, 1)[0]; queue.items.splice(d.to, 0, moved);
-    queue.items.forEach(function (q, k) { q.index = queue.items[0].index + k; });
-    renderQueue();
-    qCmd(['playlist', 'move', from, to]);
   }
 
   // ---- My Music ------------------------------------------------------------------------------------
@@ -826,15 +466,7 @@
       });
     });
   }
-  // Bands only: LMS roles 1 (ARTIST) and 5 (ALBUMARTIST). Leaves out track artists (guests on one song), composers,
-  // conductors and bands credited per track. "Show everyone" asks LMS for its normal list.
-  function bandsOnly() { return local('hr.allartists') !== '1'; }
-  function allArtists() {
-    var all = !bandsOnly();
-    return cached(all ? 'artistsAll' : 'artists', function () {
-      return rpc('', ['artists', 0, BIG, 'tags:s'].concat(all ? [] : ['role_id:1,5'])).then(function (r) { return r.artists_loop || []; });
-    });
-  }
+  function allArtists() { return cached('artists', function () { return rpc('', ['artists', 0, BIG, 'tags:s']).then(function (r) { return r.artists_loop || []; }); }); }
   function recentList() { try { return JSON.parse(local('hr.recent') || '[]'); } catch (e) { return []; } }
   function addRecent(t) {
     t = String(t || '').trim(); if (t.length < 2) { return; }
@@ -911,38 +543,8 @@
     if (!top) { setLetters(null); return renderHome(); }
     renderPage(top);
   }
-  // Back keeps your place: when you open something from a list, the list remembers where you were and which item
-  // you tapped; Back puts that item in the middle of the screen again.
-  var SPOT_ATTRS = ['data-artist', 'data-album', 'data-plopen', 'data-genre', 'data-decade', 'data-open', 'data-sp'];
-  function spotOf(btn) {
-    var spot = { y: window.scrollY, sel: null };
-    if (btn) {
-      SPOT_ATTRS.some(function (a) {
-        var v = btn.getAttribute(a); if (v === null) { return false; }
-        spot.sel = '[' + a + '="' + String(v).replace(/(["\\])/g, '\\$1') + '"]'; return true;
-      });
-    }
-    return spot;
-  }
-  function restoreSpot(spot, container) {
-    if (!spot) { window.scrollTo(0, 0); return; }
-    var el = spot.sel && container.querySelector(spot.sel);
-    if (el && el.offsetParent !== null) {
-      var r = el.getBoundingClientRect();
-      window.scrollTo(0, Math.max(0, window.scrollY + r.top - window.innerHeight / 2 + r.height / 2));
-    } else { window.scrollTo(0, spot.y); }
-  }
-  var homeSpot = null;
-  function mpush(page, btn) {
-    var top = state.mstack[state.mstack.length - 1], spot = spotOf(btn);
-    if (top) { top.spot = spot; } else { homeSpot = spot; }
-    state.mstack.push(page); renderMusic(); window.scrollTo(0, 0);
-  }
-  function mback() {
-    state.mstack.pop();
-    var top = state.mstack[state.mstack.length - 1];
-    if (top) { top.restore = true; renderMusic(); } else { renderMusic(); restoreSpot(homeSpot, $('mHome')); }
-  }
+  function mpush(page) { state.mstack.push(page); renderMusic(); window.scrollTo(0, 0); }
+  function mback() { state.mstack.pop(); renderMusic(); window.scrollTo(0, 0); }
 
   var searchTimer, searchSeq = 0, homeLoaded = false;
   function renderHome() {
@@ -963,8 +565,7 @@
       var lists = (r[0].playlists_loop || []).filter(function (p) { return !isSpotify(p.url); });
       var favs = (r[1].loop_loop || []).filter(function (f) { return f.isaudio; });
       var html = '<ul class="list">';
-      lists.slice(0, 6).forEach(function (p) { html += row('data-plopen="' + esc(p.id) + '" data-name="' + esc(p.playlist) + '"', esc(p.playlist), 'Playlist', undefined, true); });
-      if (lists.length > 6) { html += row('data-open="playlists"', '<b>All playlists</b>', lists.length + ' playlists · search and A to Z', undefined, true); }
+      lists.forEach(function (p) { html += row('data-playlist="' + esc(p.id) + '" data-name="' + esc(p.playlist) + '"', esc(p.playlist), 'Playlist · tap to play'); });
       favs.forEach(function (f) { html += row('data-fav="' + esc(f.id) + '" data-name="' + esc(f.name) + '"', esc(f.name), 'Favorite · tap to play', thumbImg(f.image ? imgUrl(f.image) : '')); });
       html += '</ul>';
       $('shLists').innerHTML = (lists.length || favs.length) ? html : '<p class="hint">No playlists of your own yet. Your iTunes playlists will show up here once they are brought over. Spotify playlists are on the Spotify tab.</p>';
@@ -1004,17 +605,12 @@
     var el = $('mPage'), back = '<button class="back" type="button" data-back="1">&lsaquo; Back</button>';
     el.innerHTML = back + '<p class="empty">Loading…</p>';
     setLetters(null);
-    var done = function (html, letters) {
-      if (state.mstack[state.mstack.length - 1] !== top) { return; }
-      el.innerHTML = back + html; setLetters(letters || null);
-      if (top.restore) { top.restore = false; restoreSpot(top.spot, el); }
-    };
+    var done = function (html, letters) { if (state.mstack[state.mstack.length - 1] !== top) { return; } el.innerHTML = back + html; setLetters(letters || null); };
     var failed = function (e) { done('<p class="empty">Could not load: ' + esc(e.message) + '</p>'); };
 
     if (top.type === 'artists') {
       return allArtists().then(function (list) {
-        var html = '<div class="ptitle">Artists</div><p class="psub">' + list.length + (bandsOnly() ? ' bands and artists (album artists). ' : ' names, including guests and composers. ') +
-          '<button class="link" type="button" data-artistsall="1">' + (bandsOnly() ? 'Show everyone' : 'Bands only') + '</button></p><ul class="list">', last = null, letters = [];
+        var html = '<div class="ptitle">Artists</div><p class="psub">' + list.length + ' artists</p><ul class="list">', last = null, letters = [];
         list.forEach(function (a) {
           var L = letterOf(a.textkey || a.artist);
           if (L !== last) { html += '<li class="letterhead" data-anchor="' + L + '">' + L + '</li>'; letters.push(L); last = L; }
@@ -1090,47 +686,11 @@
         done(html);
       }).catch(failed);
     }
-    if (top.type === 'playlists') {
-      return rpc('', ['playlists', 0, BIG, 'tags:u']).then(function (r) {
-        var list = (r.playlists_loop || []).filter(function (p) { return !isSpotify(p.url); })
-          .sort(function (a, b) { return String(a.playlist).localeCompare(String(b.playlist)); });
-        var html = '<div class="ptitle">Playlists</div><p class="psub">' + list.length + ' playlists</p>' + filterBox('plList', 'Find a playlist') + '<ul class="list" id="plList">', last = null, letters = [];
-        list.forEach(function (p) {
-          var L = letterOf(p.playlist);
-          if (L !== last) { html += '<li class="letterhead" data-anchor="' + L + '">' + L + '</li>'; letters.push(L); last = L; }
-          html += row('data-plopen="' + esc(p.id) + '" data-name="' + esc(p.playlist) + '"', esc(p.playlist), '', undefined, true);
-        });
-        done(html + '</ul>', letters.length > 3 ? letters : null);
-      }).catch(failed);
-    }
-    if (top.type === 'playlist') {
-      return rpc('', ['playlists', 'tracks', 0, BIG, 'playlist_id:' + top.id, 'tags:alu']).then(function (r) {
-        var t = r.playlisttracks_loop || [];
-        top.tracks = t;
-        if (top.editing) {
-          var eh = '<div class="ptitle">' + esc(top.name) + '</div><p class="psub">Editing: drag ≡ to move a song, ✕ to remove it. Changes are saved on stora right away.</p>';
-          eh += '<div class="btn-row"><button class="btn primary" type="button" data-pledit="0">Done</button><button class="btn" type="button" data-plrename="1">Rename</button><button class="btn stop" type="button" data-pldelete="1">Delete playlist</button></div>';
-          eh += '<ul class="list dlist" id="plEdit">' + t.map(function (s, i) {
-            return '<li class="qrow" data-di="' + i + '"><span class="qhandle" data-pldrag="' + i + '" aria-hidden="true">≡</span><span class="row qmain"><span class="num">' + (i + 1) + '</span><span class="label"><div>' + esc(s.title) + '</div><div class="sub">' + esc([s.artist, s.album].filter(Boolean).join(' — ')) + '</div></span></span>' +
-              '<button class="qdel" type="button" data-plremove="' + i + '" aria-label="Remove ' + esc(s.title) + '">✕</button></li>';
-          }).join('') + '</ul>';
-          return done(eh);
-        }
-        var html = '<div class="ptitle">' + esc(top.name) + '</div><p class="psub">' + t.length + (t.length === 1 ? ' song' : ' songs') + ' · <button class="link" type="button" data-pledit="1">Edit playlist</button></p>';
-        html += '<div class="btn-row"><button class="btn primary" type="button" data-plplay="1">▶ Play</button><button class="btn" type="button" data-plshuffle="1">Shuffle</button></div>';
-        html += '<div class="btn-row"><button class="btn" type="button" data-plnext="1">Play next</button><button class="btn" type="button" data-pladd="1">Add to queue</button></div>';
-        if (t.length > 25) { html += filterBox('plSongs', 'Find a song in this playlist'); }
-        html += '<ul class="list" id="plSongs">' + t.map(function (s, i) { return row('data-pltrack="' + i + '"', esc(s.title), esc([s.artist, s.album].filter(Boolean).join(' — ')), '<span class="num">' + (i + 1) + '</span>'); }).join('') + '</ul>';
-        done(html);
-      }).catch(failed);
-    }
     if (top.type === 'album') {
       return rpc('', ['titles', 0, 500, 'album_id:' + top.id, 'tags:alJ', 'sort:tracknum']).then(function (r) {
         var t = r.titles_loop || [], first = t[0] || {};
         var html = '<div class="album-head"><div class="cover" style="' + (first.artwork_track_id ? 'background-image:url(\'' + esc(cover(first.artwork_track_id, 300)) + '\')' : '') + '"></div><div><div class="t">' + esc(top.name) + '</div><div class="s">' + esc(first.artist || '') + '</div></div></div>';
-        html += '<div class="btn-row"><button class="btn primary" type="button" data-albumplay="0">▶ Play album</button></div>';
-        html += '<div class="btn-row"><button class="btn" type="button" data-albumnext="1">Play next</button><button class="btn" type="button" data-albumadd="1">Add to queue</button></div>';
-        html += '<div class="btn-row"><button class="btn" type="button" data-albumtopl="1">Add to playlist…</button></div><ul class="list">';
+        html += '<div class="btn-row"><button class="btn primary" type="button" data-albumplay="0">▶ Play album</button><button class="btn" type="button" data-albumadd="1">Add to queue</button></div><ul class="list">';
         t.forEach(function (s, i) { html += row('data-albumplay="' + i + '"', esc(s.title), esc(s.artist || ''), '<span class="num">' + (i + 1) + '</span>'); });
         done(html + '</ul>');
       }).catch(failed);
@@ -1144,13 +704,12 @@
   function onMusicClick(e) {
     var b = e.target.closest('button'); if (!b) { return; }
     var d = b.dataset, q = $('q').value.trim(), top = state.mstack[state.mstack.length - 1];
-    if (d.open) { return mpush({ type: d.open }, b); }
-    if (d.artistsall) { local('hr.allartists', bandsOnly() ? '1' : '0'); renderMusic(); window.scrollTo(0, 0); return; }
+    if (d.open) { return mpush({ type: d.open }); }
     if (d.back) { return mback(); }
     if (d.recent) { $('q').value = d.recent; return runSearch(); }
-    if (d.album) { if (q.length >= 2) { addRecent(q); } return mpush({ type: 'album', id: d.album, name: d.name }, b); }
-    if (d.artist) { if (q.length >= 2) { addRecent(q); } return mpush({ type: 'artist', id: d.artist, name: d.name }, b); }
-    if (d.genre) { return mpush({ type: 'genre', id: d.genre, name: d.name }, b); }
+    if (d.album) { if (q.length >= 2) { addRecent(q); } return mpush({ type: 'album', id: d.album, name: d.name }); }
+    if (d.artist) { if (q.length >= 2) { addRecent(q); } return mpush({ type: 'artist', id: d.artist, name: d.name }); }
+    if (d.genre) { return mpush({ type: 'genre', id: d.genre, name: d.name }); }
     if (d.genreedit) { top.editing = true; return renderMusic(); }
     if (d.genresave) {
       var hide = Array.prototype.filter.call($('mPage').querySelectorAll('input[type=checkbox]'), function (c) { return !c.checked; }).map(function (c) { return c.value; });
@@ -1158,38 +717,12 @@
         top.editing = false; renderMusic(); toast(hide.length ? hide.length + (hide.length === 1 ? ' genre hidden' : ' genres hidden') : 'All genres shown');
       }).catch(fail);
     }
-    if (d.decade) { return mpush({ type: 'decade', from: Number(d.decade) }, b); }
+    if (d.decade) { return mpush({ type: 'decade', from: Number(d.decade) }); }
     if (d.searchsong !== undefined) { addRecent(q); return playSongIds(state.searchSongs, Number(d.searchsong), false); }
     if (d.songs !== undefined) { return playSongIds(top.ids, Number(d.songs), false); }
     if (d.songsshuffle) { return playSongIds(top.ids, 0, true, 'Shuffling'); }
     if (d.albumplay !== undefined) { return playTo([['playlistcontrol', 'cmd:load', 'album_id:' + top.id, 'play_index:' + d.albumplay], ['playlist', 'shuffle', 0]]); }
     if (d.albumadd) { return playTo([['playlistcontrol', 'cmd:add', 'album_id:' + top.id]], 'Added to the queue'); }
-    if (d.albumnext) { return playTo([['playlistcontrol', 'cmd:insert', 'album_id:' + top.id]], 'Plays next'); }
-    if (d.plopen) { if (q.length >= 2) { addRecent(q); } return mpush({ type: 'playlist', id: d.plopen, name: d.name }, b); }
-    if (d.plplay) { return playTo([['playlistcontrol', 'cmd:load', 'playlist_id:' + top.id], ['playlist', 'shuffle', 0]], 'Playing ' + top.name); }
-    if (d.plshuffle) { return playTo([['playlistcontrol', 'cmd:load', 'playlist_id:' + top.id], ['playlist', 'shuffle', 1]], 'Shuffling ' + top.name); }
-    if (d.pltrack !== undefined) { return playTo([['playlist', 'shuffle', 0], ['playlistcontrol', 'cmd:load', 'playlist_id:' + top.id, 'play_index:' + d.pltrack]], 'Playing ' + top.name); }
-    if (d.plnext) { return playTo([['playlistcontrol', 'cmd:insert', 'playlist_id:' + top.id]], 'Plays next'); }
-    if (d.pladd) { return playTo([['playlistcontrol', 'cmd:add', 'playlist_id:' + top.id]], 'Added to the queue'); }
-    if (d.pledit !== undefined) { top.editing = d.pledit === '1'; if (!top.editing) { homeLoaded = false; } return renderMusic(); }
-    if (d.plremove !== undefined) {
-      var li = b.closest('li'); if (li) { li.style.opacity = '.3'; }
-      return rpc('', ['playlists', 'edit', 'cmd:delete', 'playlist_id:' + top.id, 'index:' + d.plremove]).then(function () { renderMusic(); }).catch(fail);
-    }
-    if (d.plrename) {
-      var nn = String(window.prompt('New name for “' + top.name + '”:', top.name) || '').trim();
-      if (!nn || nn === top.name) { return; }
-      return rpc('', ['playlists', 'rename', 'playlist_id:' + top.id, 'newname:' + nn]).then(function () { top.name = nn; homeLoaded = false; state.cache = {}; toast('Renamed to ' + nn); renderMusic(); }).catch(fail);
-    }
-    if (d.pldelete) {
-      if (!window.confirm('Delete the playlist “' + top.name + '”? The songs stay in your music.')) { return; }
-      return rpc('', ['playlists', 'delete', 'playlist_id:' + top.id]).then(function () { toast('Deleted ' + top.name); homeLoaded = false; state.cache = {}; mback(); }).catch(fail);
-    }
-    if (d.albumtopl) {
-      return rpc('', ['titles', 0, 500, 'album_id:' + top.id, 'tags:u', 'sort:tracknum']).then(function (r) {
-        openAddToPlaylist((r.titles_loop || []).map(function (x) { return x.url; }).filter(Boolean), top.name);
-      }).catch(fail);
-    }
     if (d.mix) {
       if (top.type === 'genre') { return playTo([['playlistcontrol', 'cmd:load', 'genre_id:' + top.id], ['playlist', 'shuffle', 1]], 'Playing a ' + top.name + ' mix'); }
       var ids = (top.albumIds || []).slice().sort(function () { return Math.random() - 0.5; }).slice(0, 40);
@@ -1201,106 +734,36 @@
   }
 
   // ---- Spotify (through the Spotty plugin), music only ------------------------------------------------
-  // state.spotifyPath: [{ id, name (shown), raw (Spotty's name), search, songs (true = a playlist/album song list) }]
-  var spSeq = 0;
   function currentSearch() { var last = state.spotifyPath[state.spotifyPath.length - 1]; return last && last.search ? last.search : null; }
-  function spotifyPlayer() { var info = targetInfo(); return info.master || (state.players[0] && state.players[0].id); }
-  function spName(it) { return it.name || it.title || ''; }
-  // Hidden entries (house-wide): { main: [names], genres: [names] }
-  function loadSpHidden() {
-    return rpc('', ['pref', SP_HIDDEN_PREF, '?']).then(function (r) { var v = parsePref(r); state.spHidden = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {}; })
-      .catch(function () { state.spHidden = state.spHidden || {}; });
-  }
-  function spScreenKey(last) {
-    if (!last) { return 'main'; }
-    if (!last.search && !last.songs && /genre|mood|categor/i.test(last.raw || last.name)) { return 'genres'; }
-    return null;
-  }
-  // Lists of playlists or albums get a search box and the A to Z bar.
-  function spIsCollection(last) { return !!last && !last.songs && /playlist|^albums$/i.test(last.raw || ''); }
+  function spotifyPlayer() { var info = targetInfo(state.target); return info.master || (state.players[0] && state.players[0].id); }
   function showSpotify(itemId, search) {
-    var extra = [], my = ++spSeq, last = state.spotifyPath[state.spotifyPath.length - 1];
+    var extra = [];
     if (itemId) { extra.push('item_id:' + itemId); }
     if (search) { extra.push('search:' + search); }
-    renderCrumbs(); state.spLetters = null; setLetters(null);
+    renderCrumbs();
     var pid = spotifyPlayer();
     if (!pid) { $('spotifyBody').innerHTML = '<p class="empty">No rooms are connected.</p>'; return; }
     $('spotifyBody').innerHTML = '<p class="empty">Loading…</p>';
-    Promise.all([rpc(pid, ['spotty', 'items', 0, 500].concat(extra)), state.spHidden ? null : loadSpHidden()]).then(function (res) {
-      if (my !== spSeq) { return; }
-      var r = res[0];
-      var all = (r.loop_loop || []).filter(function (it) { return !SPOTIFY_HIDE.test(spName(it)); });
-      if (!all.length) { $('spotifyBody').innerHTML = '<p class="empty">' + esc(r.title || 'Nothing here. If Spotify is not signed in, check the Spotty settings in LMS.') + '</p>'; return; }
-      state.spItems = all;
-      if (last && last.songs) { return renderSpSongs(last, all); }
-      var key = spScreenKey(last), hidden = key ? (state.spHidden[key] || []) : [];
-      if (key && state.spEditing === key) { return renderSpEdit(key, all, hidden); }
-      var items = all.filter(function (it) { return hidden.indexOf(spName(it)) < 0; });
+    rpc(pid, ['spotty', 'items', 0, 300].concat(extra)).then(function (r) {
+      var items = (r.loop_loop || []).filter(function (it) { return !SPOTIFY_HIDE.test(it.name || it.title || ''); });
+      if (!items.length) { $('spotifyBody').innerHTML = '<p class="empty">' + esc(r.title || 'Nothing here. If Spotify is not signed in, check the Spotty settings in LMS.') + '</p>'; return; }
       var html = '';
       items.filter(function (it) { return it.type === 'search'; }).forEach(function (it) {
         html += '<form class="sbox" data-spsearchform="' + esc(it.id) + '"><input type="search" placeholder="Search Spotify: artists, albums, songs" enterkeyhint="search" autocomplete="off" aria-label="Search Spotify"></form>';
       });
-      if (key) {
-        html += '<p class="psub">' + (hidden.length ? hidden.length + ' hidden. ' : '') + '<button class="link" type="button" data-spedit="' + key + '">Edit list</button></p>';
-      }
-      var rows = items.filter(function (it) { return it.type !== 'search'; }), collection = spIsCollection(last) && rows.length > 12, letters = null;
-      if (collection) {
-        rows = rows.slice().sort(function (a, b) { return spName(a).localeCompare(spName(b)); });
-        html += filterBox('spList', 'Find a ' + (/album/i.test(last.raw) ? 'album' : 'playlist'));
-        letters = [];
-      }
-      html += '<ul class="list" id="spList">';
-      var lastL = null;
-      rows.forEach(function (it) {
-        var name = spName(it);
+      html += '<ul class="list">';
+      items.forEach(function (it) {
+        if (it.type === 'search') { return; }
+        var name = it.name || it.title || '';
         if (!itemId && SPOTIFY_RENAME[name]) { name = SPOTIFY_RENAME[name]; }
-        if (letters) { var L = letterOf(name); if (L !== lastL) { html += '<li class="letterhead" data-anchor="' + L + '">' + L + '</li>'; letters.push(L); lastL = L; } }
         if (it.type === 'text' || it.type === 'textarea') { html += '<li><p class="hint">' + esc(name) + '</p></li>'; return; }
-        var action = /^(follow artist|add album to library)/i.test(name);
-        var songsList = it.isaudio && it.hasitems, opens = (it.hasitems && !it.isaudio) || action;
-        html += row('data-sp="' + esc(it.id) + '" data-name="' + esc(name) + '" data-raw="' + esc(spName(it)) + '" data-opens="' + (opens ? 1 : 0) + '" data-songlist="' + (songsList ? 1 : 0) + '" data-audio="' + (it.isaudio && !it.hasitems ? 1 : 0) + '"',
-          esc(name), it.isaudio && !it.hasitems ? 'Tap to play' : '', action ? '' : thumbImg(it.image ? imgUrl(it.image) : ''), (opens || songsList) && !action, action ? 'action' : '');
+        var opens = it.hasitems && !it.isaudio, action = /^(follow artist|add album to library)/i.test(name);
+        html += row('data-sp="' + esc(it.id) + '" data-name="' + esc(name) + '" data-opens="' + (opens || action ? 1 : 0) + '" data-audio="' + (it.isaudio ? 1 : 0) + '"',
+          esc(name), it.isaudio ? 'Tap to play' : '', action ? '' : thumbImg(it.image ? imgUrl(it.image) : ''), opens && !action, action ? 'action' : '');
+        if (it.isaudio && it.hasitems) { html += row('data-sp="' + esc(it.id) + '" data-name="' + esc(name) + '" data-opens="1"', '<span class="sub">Show songs in ' + esc(name) + '</span>', '', undefined, true); }
       });
       $('spotifyBody').innerHTML = html + '</ul>';
-      state.spLetters = letters && letters.length > 3 ? letters : null;
-      setLetters(state.spLetters);
-      spRestore(last);
-    }).catch(function (e) { if (my === spSeq) { $('spotifyBody').innerHTML = '<p class="empty">Could not load Spotify: ' + esc(e.message) + '</p>'; } });
-  }
-  // A playlist or album: Play, Shuffle, and the songs (tap one to play the list from there).
-  function renderSpSongs(last, all) {
-    var songs = all.filter(function (it) { return it.isaudio && !it.hasitems; });
-    var other = all.filter(function (it) { return !(it.isaudio && !it.hasitems) && it.type !== 'search' && it.type !== 'text' && it.type !== 'textarea'; });
-    state.spSongs = songs;
-    var html = '<div class="ptitle">' + esc(last.name) + '</div><p class="psub">' + songs.length + (songs.length === 1 ? ' song' : ' songs') + '</p>';
-    html += '<div class="btn-row"><button class="btn primary" type="button" data-spplay="1"' + (songs.length ? '' : ' disabled') + '>▶ Play</button><button class="btn" type="button" data-spshuffle="1"' + (songs.length ? '' : ' disabled') + '>Shuffle</button></div>';
-    html += '<div class="btn-row"><button class="btn" type="button" data-spnext="1">Play next</button><button class="btn" type="button" data-spadd="1">Add to queue</button></div>';
-    if (songs.length > 25) { html += filterBox('spSongList', 'Find a song in this list'); }
-    html += '<ul class="list" id="spSongList">' + songs.map(function (it, i) {
-      var name = spName(it), sub = it.line2 || it.subtitle || '';
-      return row('data-sptrack="' + i + '"', esc(name), esc(sub), thumbImg(it.image ? imgUrl(it.image) : ''));
-    }).join('') + '</ul>';
-    if (other.length) {
-      html += '<ul class="list">' + other.map(function (it) {
-        var name = spName(it), action = /^(follow artist|add album to library)/i.test(name);
-        return row('data-sp="' + esc(it.id) + '" data-name="' + esc(name) + '" data-raw="' + esc(name) + '" data-opens="1" data-songlist="0" data-audio="0"', esc(name), '', action ? '' : thumbImg(it.image ? imgUrl(it.image) : ''), !action, action ? 'action' : '');
-      }).join('') + '</ul>';
-    }
-    $('spotifyBody').innerHTML = html;
-    spRestore(last);
-  }
-  function spRestore(last) {
-    var h = last || state.spRoot;
-    if (h.restore) { h.restore = false; restoreSpot(h.spot, $('spotifyBody')); } else { window.scrollTo(0, 0); }
-  }
-  function renderSpEdit(key, all, hidden) {
-    var rows = all.filter(function (it) { return it.type !== 'search' && it.type !== 'text' && it.type !== 'textarea'; });
-    var html = '<p class="psub">Untick entries to hide them. This applies on every phone.</p><div class="btn-row"><button class="btn primary" type="button" data-spsave="' + key + '">Done</button></div>';
-    html += rows.map(function (it, i) {
-      var name = spName(it), shown = (key === 'main' && SPOTIFY_RENAME[name]) || name;
-      return '<label class="check"><input type="checkbox" value="' + esc(name) + '" id="sph-' + i + '"' + (hidden.indexOf(name) < 0 ? ' checked' : '') + '> ' + esc(shown) + '</label>';
-    }).join('');
-    $('spotifyBody').innerHTML = html;
+    }).catch(function (e) { $('spotifyBody').innerHTML = '<p class="empty">Could not load Spotify: ' + esc(e.message) + '</p>'; });
   }
   // Search Spotify from the My Music search box: find Spotty's search entry first.
   function spotifySearch(term) {
@@ -1308,7 +771,7 @@
     rpc(pid, ['spotty', 'items', 0, 50]).then(function (r) {
       var s = (r.loop_loop || []).filter(function (it) { return it.type === 'search'; })[0];
       if (!s) { state.spotifyPath = []; return showSpotify(null); }
-      state.spotifyPath = [{ id: s.id, name: '“' + term + '”', raw: 'search', search: term }];
+      state.spotifyPath = [{ id: s.id, name: '“' + term + '”', search: term }];
       showSpotify(s.id, term);
     }).catch(fail);
   }
@@ -1317,47 +780,16 @@
     state.spotifyPath.forEach(function (c, i) { html += '<button type="button" data-crumb="' + i + '">' + esc(c.name) + '</button>'; });
     $('spotifyBar').innerHTML = html;
   }
-  function spCmd(itemId, extra) {
-    var cmd = ['spotty', 'playlist', 'play', 'item_id:' + itemId], search = currentSearch();
-    if (search) { cmd.push('search:' + search); }
-    return cmd.concat(extra || []);
-  }
   function onSpotifyClick(e) {
-    var b = e.target.closest('button'); if (!b) { return; }
-    var d = b.dataset, search = currentSearch(), last = state.spotifyPath[state.spotifyPath.length - 1];
-    if (d.spedit) { state.spEditing = d.spedit; return showSpotify(last ? last.id : null, last ? last.search : null); }
-    if (d.spsave) {
-      var hide = Array.prototype.filter.call($('spotifyBody').querySelectorAll('input[type=checkbox]'), function (c) { return !c.checked; }).map(function (c) { return c.value; });
-      state.spHidden[d.spsave] = hide; state.spEditing = null;
-      return rpc('', ['pref', SP_HIDDEN_PREF, JSON.stringify(state.spHidden)]).then(function () {
-        toast(hide.length ? hide.length + (hide.length === 1 ? ' entry hidden' : ' entries hidden') : 'Everything shown');
-        showSpotify(last ? last.id : null, last ? last.search : null);
-      }).catch(fail);
-    }
-    if (d.spplay) { return playTo([spCmd(last.id), ['playlist', 'shuffle', 0]], 'Playing ' + last.name); }
-    if (d.spnext) { var c1 = spCmd(last.id); c1[2] = 'insert'; return playTo([c1], 'Plays next'); }
-    if (d.spadd) { var c2 = spCmd(last.id); c2[2] = 'add'; return playTo([c2], 'Added to the queue'); }
-    if (d.spshuffle) { return playTo([spCmd(last.id), ['playlist', 'shuffle', 1]], 'Shuffling ' + last.name); }
-    // a song: LMS plays the whole list starting at this song (touch-to-play); shuffle off first so the order is the list's
-    if (d.sptrack !== undefined) {
-      var t = state.spSongs[Number(d.sptrack)];
-      return playTo([['playlist', 'shuffle', 0], spCmd(t.id, ['touchToPlay:1'])], 'Playing ' + spName(t));
-    }
-    if (!d.sp) { return; }
-    if (d.opens === '1' || d.songlist === '1') {
-      (last || state.spRoot).spot = spotOf(b);
-      state.spotifyPath.push({ id: d.sp, name: d.name, raw: d.raw, search: search, songs: d.songlist === '1' });
-      window.scrollTo(0, 0);
-      return showSpotify(d.sp, search);
-    }
-    if (d.audio === '1') { playTo([spCmd(d.sp)], 'Playing ' + d.name); }
+    var b = e.target.closest('button'); if (!b || !b.dataset.sp) { return; }
+    var d = b.dataset, search = currentSearch();
+    if (d.opens === '1') { state.spotifyPath.push({ id: d.sp, name: d.name, search: search }); return showSpotify(d.sp, search); }
+    if (d.audio === '1') { var cmd = ['spotty', 'playlist', 'play', 'item_id:' + d.sp]; if (search) { cmd.push('search:' + search); } playTo([cmd], 'Playing ' + d.name); }
   }
   function onCrumbClick(e) {
     var b = e.target.closest('button[data-crumb]'); if (!b) { return; }
-    state.spEditing = null;
     state.spotifyPath = state.spotifyPath.slice(0, Number(b.dataset.crumb) + 1);
     var last = state.spotifyPath[state.spotifyPath.length - 1];
-    (last || state.spRoot).restore = true;
     showSpotify(last ? last.id : null, last ? last.search : null);
   }
   function onSpotifySubmit(e) {
@@ -1365,27 +797,8 @@
     e.preventDefault();
     var term = f.querySelector('input').value.trim(); if (!term) { return; }
     f.querySelector('input').blur();
-    state.spotifyPath = [{ id: f.dataset.spsearchform, name: '“' + term + '”', raw: 'search', search: term }];
+    state.spotifyPath = [{ id: f.dataset.spsearchform, name: '“' + term + '”', search: term }];
     showSpotify(f.dataset.spsearchform, term);
-  }
-
-  // ---- Find-as-you-type box for long lists (playlists, songs in a playlist) ---------------------------------
-  function filterBox(listId, placeholder) {
-    return '<div class="sbox lfilter"><input type="search" data-filterfor="' + listId + '" placeholder="' + esc(placeholder) + '" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="' + esc(placeholder) + '"></div>';
-  }
-  function onFilterInput(e) {
-    var inp = e.target; if (!inp.dataset || !inp.dataset.filterfor) { return; }
-    var list = $(inp.dataset.filterfor); if (!list) { return; }
-    var q = inp.value.trim().toLowerCase(), shown = 0;
-    Array.prototype.forEach.call(list.children, function (li) {
-      if (li.classList.contains('letterhead')) { li.hidden = !!q; return; }
-      var hit = !q || li.textContent.toLowerCase().indexOf(q) >= 0;
-      li.hidden = !hit; if (hit) { shown++; }
-    });
-    var bar = $('letters'); if (bar) { bar.hidden = !!q; }
-    var none = list.parentNode.querySelector('.nomatch');
-    if (q && !shown) { if (!none) { list.insertAdjacentHTML('afterend', '<p class="empty nomatch">Nothing matches.</p>'); } }
-    else if (none) { none.remove(); }
   }
 
   // ---- House setting: keep the music going ----------------------------------------------------------
@@ -1438,69 +851,35 @@
     }).catch(function (e) { $('sheetBody').innerHTML = '<p class="empty">Could not load: ' + esc(e.message) + '</p>'; });
   }
 
-  // ---- Share the addresses (with QR codes to scan from another phone) -------------------------------------------
-  function openShare() {
-    openSheet('Share', '<p class="empty">Loading…</p>');
-    var qr = window.qrcode ? Promise.resolve() : new Promise(function (res) { var sc = document.createElement('script'); sc.src = 'qrcode.js?v=' + encodeURIComponent(VERSION); sc.onload = res; sc.onerror = res; document.body.appendChild(sc); });
-    Promise.all([rpc('', ['serverstatus', 0, 0]).catch(function () { return {}; }), qr]).then(function (r) {
-      var ss = r[0] || {}, ip = ss.ip && ss.ip !== '127.0.0.1' ? ss.ip : location.hostname, port = ss.httpport || location.port || '9000';
-      var base = 'http://' + ip + ':' + port;
-      var links = [{ name: 'Phone remote', url: base + '/remote', note: 'Open in Safari, then Share > Add to Home Screen.' },
-        { name: 'TV screen', url: base + '/tv', note: 'Open in BrowseHere on the TV and bookmark it. Add ?room=Kitchen to always show one room.' }];
-      var html = '';
-      links.forEach(function (l, i) {
-        var svg = '';
-        try { if (window.qrcode) { var q = window.qrcode(0, 'M'); q.addData(l.url); q.make(); svg = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } } catch (e) { svg = ''; }
-        html += '<div class="sharerow"><div class="section">' + esc(l.name) + '</div><div class="shareurl">' + esc(l.url) + '</div>' +
-          (svg ? '<div class="qr" aria-label="QR code for ' + esc(l.name) + '">' + svg + '</div>' : '') +
-          '<p>' + esc(l.note) + '</p><div class="actions"><button class="btn primary" type="button" data-share="' + i + '">' + (navigator.share ? 'Share…' : 'Copy') + '</button>' +
-          (navigator.share ? '<button class="btn" type="button" data-copy="' + i + '">Copy</button>' : '') + '</div></div>';
-      });
-      html += '<p class="vernote">Home Music remote ' + esc(VERSION) + '</p>';
-      $('sheetBody').innerHTML = html;
-      Array.prototype.forEach.call($('sheetBody').querySelectorAll('[data-share],[data-copy]'), function (b) {
-        b.onclick = function () {
-          var l = links[Number(b.dataset.share !== undefined ? b.dataset.share : b.dataset.copy)];
-          if (b.dataset.share !== undefined && navigator.share) { navigator.share({ title: 'Home Music: ' + l.name, url: l.url }).catch(function () { }); return; }
-          copyText(l.url).then(function () { toast('Copied ' + l.url); }, function () { toast('Couldn\'t copy. Press and hold the address to copy it.', true); });
-        };
-      });
-    });
-  }
-  function copyText(t) {
-    if (navigator.clipboard && navigator.clipboard.writeText) { return navigator.clipboard.writeText(t); }
-    return new Promise(function (ok, no) {
-      var ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select();
-      try { if (document.execCommand('copy')) { ok(); } else { no(); } } catch (e) { no(); } ta.remove();
-    });
-  }
-
   // ---- Sheet ------------------------------------------------------------------------------------------
   function openSheet(title, html) { $('sheetTitle').textContent = title; $('sheetBody').innerHTML = html; $('sheet').hidden = false; }
-  function closeSheet() { $('sheet').hidden = true; $('sheetBody').innerHTML = ''; chooser = null; }
+  function closeSheet() { $('sheet').hidden = true; $('sheetBody').innerHTML = ''; }
   function onSheetClick(e) {
     var sc = e.target.closest('button[data-pickscheme]');
     if (sc) { applyScheme(sc.dataset.pickscheme); openColors(); return; }
-    onChooserClick(e);
+    var t = e.target.closest('button[data-target]');
+    if (t) { setTarget(t.dataset.target); closeSheet(); render(); toast('Music will play in ' + targetInfo(state.target).name); }
   }
 
   // ---- Tabs, refresh, start ------------------------------------------------------------------------------
   function showTab(name) {
     if (name === 'music' && state.tab === 'music') { state.mstack = []; $('q').value = ''; searchSeq++; $('mResults').innerHTML = ''; } // tap again: fresh start page
     state.tab = name; render(); window.scrollTo(0, 0);
-    if (name === 'spotify') { if (!$('spotifyBody').innerHTML) { state.spotifyPath = []; showSpotify(null); } else { setLetters(state.spLetters || null); } }
+    if (name === 'spotify' && !$('spotifyBody').innerHTML) { state.spotifyPath = []; showSpotify(null); }
   }
   function render() {
     var music = state.tab === 'music' || state.tab === 'spotify';
     $('view-rooms').hidden = state.tab !== 'rooms';
+    $('view-groups').hidden = state.tab !== 'groups';
     $('view-music').hidden = !music;
     $('musicArea').hidden = state.tab !== 'music';
     $('spotifyArea').hidden = state.tab !== 'spotify';
-    $('title').textContent = { rooms: 'Rooms', music: 'My Music', spotify: 'Spotify' }[state.tab];
+    $('title').textContent = { rooms: 'Rooms', groups: 'Groups', music: 'My Music', spotify: 'Spotify' }[state.tab];
     Array.prototype.forEach.call(document.querySelectorAll('.tabs [data-tab]'), function (b) { b.classList.toggle('active', b.dataset.tab === state.tab); });
-    if (state.tab !== 'music' && state.tab !== 'spotify') { setLetters(null); }
+    if (state.tab !== 'music') { setLetters(null); }
     renderPlayTo();
     if (state.tab === 'rooms') { renderRooms(); }
+    if (state.tab === 'groups') { renderGroups(); }
     if (state.tab === 'music') { renderMusic(); }
     renderNp();
     renderFull();
@@ -1509,27 +888,28 @@
   function renderLive() {
     renderPlayTo();
     if (state.tab === 'rooms') { renderRooms(); }
+    if (state.tab === 'groups') { renderGroups(); }
     renderNp();
     if (state.full.open) { syncPos(); renderFull(); }
-    if (queue.open && !queue.drag && Date.now() - queue.at > 5000) { loadWholeQueue(); }
   }
 
   function refresh() {
     return rpc('', ['serverstatus', 0, 99]).then(function (ss) {
-      state.allPlayers = (ss.players_loop || []).filter(function (p) { return Number(p.connected) === 1; })
+      state.players = (ss.players_loop || []).filter(function (p) { return Number(p.connected) === 1; })
         .map(function (p) { return { id: p.playerid, name: p.name }; })
         .sort(function (a, b) { return a.name.localeCompare(b.name); });
-      state.players = state.allPlayers.filter(function (p) { return state.hidden.indexOf(p.id) < 0; });
-      // saved sets and hidden rooms can be changed on the other phone: pick them up every so often
-      var extra = Date.now() - state.setsAt > SETS_RELOAD_MS ? (state.setsAt = Date.now(), [loadSets(), loadHidden()]) : [];
-      return Promise.all(extra.concat(state.players.map(function (p) {
+      return Promise.all(state.players.map(function (p) {
         return Promise.all([rpc(p.id, ['status', '-', 1, 'tags:al']), rpc(p.id, ['mixer', 'muting', '?'])]).then(function (r) {
           state.status[p.id] = r[0]; state.muted[p.id] = Number(r[1]._muting || 0) === 1;
         });
-      })));
+      }));
     }).then(function () {
-      if (!state.sets) { return; }
-      reconcileTarget();
+      if (!state.groups) { return; }
+      var t = state.target, ok = t && (t.charAt(0) === 'g' ? true : connected(t.slice(2)));
+      if (!ok) {
+        var playingRoom = state.players.filter(function (p) { return (state.status[p.id] || {}).mode === 'play'; })[0] || state.players[0];
+        if (playingRoom) { setTarget(roomContext(playingRoom.id).key); }
+      }
       renderLive();
       enforceKeep(false);
     }).catch(fail);
@@ -1538,26 +918,15 @@
   function start() {
     applyScheme(getScheme());
     fillIcons();
-    loadTarget();
+    state.target = local('hr.target');
 
     $('roomList').addEventListener('click', onRoomsClick);
-    document.addEventListener('input', onVolInput);
-    document.addEventListener('change', onVolEnd);
-    document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('pointerup', onPointerUp, true);
-    document.addEventListener('pointercancel', onPointerUp, true);
-    $('roomsShownBtn').addEventListener('click', openRoomsShown);
-    $('sheetBody').addEventListener('submit', onChooserSubmit);
-    $('fPlaceBtn').addEventListener('click', openChooser);
+    $('groups').addEventListener('click', onGroupsClick);
+    ['roomList', 'groups'].forEach(function (id) { $(id).addEventListener('input', onVolInput); $(id).addEventListener('change', onVolChange); });
     $('stopAll').addEventListener('click', onStopAll);
     $('playtoBtn').addEventListener('click', openChooser);
     $('mHome').addEventListener('click', onMusicClick);
     $('mPage').addEventListener('click', onMusicClick);
-    $('mPage').addEventListener('pointerdown', plDragStart);
-    $('mPage').addEventListener('pointermove', plDragMove);
-    $('mPage').addEventListener('pointerup', plDragEnd);
-    $('mPage').addEventListener('pointercancel', plDragEnd);
-    $('fAddPl').addEventListener('click', addCurrentToPlaylist);
     $('q').addEventListener('input', function () { clearTimeout(searchTimer); renderHome(); searchTimer = setTimeout(runSearch, 300); });
     $('q').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addRecent(this.value); this.blur(); clearTimeout(searchTimer); runSearch(); } });
     $('qClear').addEventListener('click', function () { $('q').value = ''; searchSeq++; renderHome(); $('q').focus(); });
@@ -1565,11 +934,8 @@
     $('spotifyBody').addEventListener('click', onSpotifyClick);
     $('spotifyBody').addEventListener('submit', onSpotifySubmit);
     $('spotifyBar').addEventListener('click', onCrumbClick);
-    document.addEventListener('input', onFilterInput);
     $('colorsBtn').addEventListener('click', openColors);
     $('settingsBtn').addEventListener('click', openSettings);
-    $('shareBtn').addEventListener('click', openShare);
-    $('verNote').textContent = 'Home Music remote ' + VERSION;
     $('sheetBody').addEventListener('click', onSheetClick);
     $('sheetClose').addEventListener('click', closeSheet);
     $('sheet').addEventListener('click', function (e) { if (e.target === $('sheet')) { closeSheet(); } });
@@ -1584,44 +950,28 @@
     $('fPlay').addEventListener('click', function () { var n = npStatus(); if (n.st) { cmdTarget(n.st.mode === 'play' ? ['pause', '1'] : (n.st.mode === 'pause' ? ['pause', '0'] : ['play'])); } });
     $('fNext').addEventListener('click', function () { cmdTarget(['playlist', 'index', '+1']); });
     $('fPrev').addEventListener('click', function () { cmdTarget(state.full.pos > 3 ? ['time', 0] : ['playlist', 'index', '-1']); });
-    // Shuffle: off -> songs -> whole albums in random order -> off
-    $('fShuffle').addEventListener('click', function () {
-      var n = npStatus(); if (!n.st) { return; }
-      var next = (Number(n.st['playlist shuffle'] || 0) + 1) % 3;
-      cmdTarget(['playlist', 'shuffle', next], function () { toast(['Shuffle: off', 'Shuffle: songs', 'Shuffle: albums (whole albums in random order)'][next]); });
-    });
-    $('fRepeat').addEventListener('click', function () {
-      var n = npStatus(); if (!n.st) { return; }
-      var next = (Number(n.st['playlist repeat'] || 0) + 1) % 3;
-      cmdTarget(['playlist', 'repeat', next], function () { toast(['Repeat: off', 'Repeat: this song', 'Repeat: whole queue'][next]); });
-    });
+    $('fShuffle').addEventListener('click', function () { var n = npStatus(); if (n.st) { var on = Number(n.st['playlist shuffle'] || 0) > 0; cmdTarget(['playlist', 'shuffle', on ? 0 : 1], function () { toast('Shuffle ' + (on ? 'off' : 'on')); }); } });
+    $('fRepeat').addEventListener('click', function () { cmdTarget(['playlist', 'repeat'], function () { toast('Repeat changed'); }); });
     $('fProg').addEventListener('input', function () { state.full.dragging = true; state.full.pos = Number(this.value); $('fPos').textContent = mmss(this.value); });
     $('fProg').addEventListener('change', function () { var v = Number(this.value); state.full.dragging = false; state.full.pos = v; cmdTarget(['time', v]); this.blur(); });
-    $('fNextList').addEventListener('click', function (e) {
-      if (e.target.closest('[data-openqueue]')) { return openQueue(); }
-      var b = e.target.closest('[data-jump]'); if (b) { cmdTarget(['playlist', 'index', Number(b.dataset.jump)]); }
+    $('fVol').addEventListener('change', function () {
+      var n = npStatus(), delta = Number(this.value) - Number(this.dataset.start || this.value);
+      Promise.all(n.info.rooms.map(function (id) {
+        var v = Math.max(0, Math.min(100, Math.abs(Number((state.status[id] || {})['mixer volume'] || 0)) + delta));
+        return rpc(id, ['mixer', 'volume', String(Math.round(v))]);
+      })).then(function () { setTimeout(refresh, 300); }).catch(fail);
+      this.dataset.start = this.value; this.blur();
     });
-    $('qClose').addEventListener('click', closeQueue);
-    $('qList').addEventListener('click', onQueueClick);
-    $('qList').addEventListener('pointerdown', qDragStart);
-    $('qList').addEventListener('pointermove', qDragMove);
-    $('qList').addEventListener('pointerup', qDragEnd);
-    $('qList').addEventListener('pointercancel', qDragEnd);
-    $('qSaveBtn').addEventListener('click', saveQueue);
-    $('qClearBtn').addEventListener('click', clearQueue);
+    $('fNextList').addEventListener('click', function (e) { var b = e.target.closest('[data-jump]'); if (b) { cmdTarget(['playlist', 'index', Number(b.dataset.jump)]); } });
 
-    state.setsAt = Date.now();
-    Promise.all([loadHidden(), loadSets()]).then(function () { return refresh(); }).then(function () {
+    Promise.all([refresh(), loadGroups()]).then(function () { return refresh(); }).then(function () {
+      if (!state.target && state.players[0]) { setTarget(roomContext(state.players[0].id).key); }
       render();
       return loadKeep();
     }).then(function () { return enforceKeep(true); });
 
     setInterval(function () { if (!document.hidden) { refresh(); } }, POLL_MS);
     setInterval(tickPos, 1000);
-    setInterval(function () { highlightLyrics(false); }, 250);
-    $('fLyrBtn').addEventListener('click', function () { lyr.on = !lyr.on; local('hr.lyrics', lyr.on ? '1' : '0'); lyr.key = ''; renderFull(); });
-    $('fLyrScroll').addEventListener('click', onLyricsClick);
-    loadScript('lyrics.js');
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { refresh(); } });
   }
 

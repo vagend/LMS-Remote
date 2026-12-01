@@ -1,4 +1,4 @@
-<!-- Home Music remote 2.2: page body, loaded by index.html. -->
+<!-- Home Music remote 2.0: page body, loaded by index.html. -->
 <div class="app">
   <header class="top"><h1 id="title">Rooms</h1></header>
 
@@ -10,11 +10,14 @@
     <p class="empty" id="roomsEmpty" hidden>No rooms are connected. Check that the Pis are powered on.</p>
     <div class="footer-links">
       <button class="link" type="button" id="colorsBtn">Colors</button>
-      <button class="link" type="button" id="roomsShownBtn">Rooms shown</button>
       <button class="link" type="button" id="settingsBtn">House settings</button>
-      <button class="link" type="button" id="shareBtn">Share</button>
     </div>
-    <p class="vernote" id="verNote"></p>
+  </section>
+
+  <!-- Groups: four saved groups -->
+  <section class="view" id="view-groups" hidden>
+    <p class="hint">Four saved groups. Each can hold one room or all of them. Pick a group as <b>Play to</b> and choose music; its rooms link up and play in sync.</p>
+    <div id="groups"></div>
   </section>
 
   <!-- My Music and Spotify share the Play to box -->
@@ -64,6 +67,7 @@
 <nav class="tabs" aria-label="Sections">
   <div class="in">
     <button type="button" data-tab="rooms" class="active">Rooms</button>
+    <button type="button" data-tab="groups">Groups</button>
     <button type="button" data-tab="music">My Music</button>
     <button type="button" data-tab="spotify">Spotify</button>
   </div>
@@ -74,12 +78,10 @@
   <div class="in">
     <div class="bar">
       <button class="down" type="button" id="fullClose" aria-label="Close"><i data-ico="down"></i></button>
-      <button class="place" type="button" id="fPlaceBtn" aria-haspopup="dialog"><div class="lbl">Playing in · <span class="chg">Change</span></div><div class="name" id="fPlace"></div></button>
-      <button class="lyrbtn" type="button" id="fLyrBtn" aria-pressed="false">Lyrics</button>
+      <div class="place"><div class="lbl">Playing in</div><div class="name" id="fPlace"></div></div>
+      <span class="spacer"></span>
     </div>
     <div class="bigart" id="fArt"></div>
-    <div class="lyrics" id="fLyrics" hidden><div class="lyr-bg" id="fLyrBg"></div><div class="lyr-scroll" id="fLyrScroll"></div></div>
-    <div class="lyr-src" id="fLyrSrc" hidden></div>
     <div class="meta"><div class="t" id="fSong"></div><div class="a" id="fArtist"></div></div>
     <div class="prog">
       <input type="range" id="fProg" min="0" max="100" value="0" aria-label="Position in song">
@@ -94,22 +96,7 @@
     </div>
     <div class="fullvol"><i data-ico="volLow"></i><input type="range" id="fVol" min="0" max="100" value="40" aria-label="Volume, all rooms here"><i data-ico="volHigh"></i></div>
     <div class="fullrooms" id="fRooms"></div>
-    <button class="link addpl" type="button" id="fAddPl">＋ Add this song to a playlist</button>
     <ul class="list upnext" id="fNextList"></ul>
-  </div>
-</div>
-
-<!-- Whole queue -->
-<div class="full queue" id="queue" hidden role="dialog" aria-modal="true" aria-label="Queue">
-  <div class="in">
-    <div class="bar">
-      <button class="down" type="button" id="qClose" aria-label="Close"><i data-ico="down"></i></button>
-      <div class="place"><div class="lbl">Queue</div><div class="name" id="qPlace"></div></div>
-      <span class="spacer"></span>
-    </div>
-    <div class="btn-row"><button class="btn" type="button" id="qSaveBtn">Save as playlist</button><button class="btn stop" type="button" id="qClearBtn">Clear queue</button></div>
-    <p class="hint" id="qSum"></p>
-    <ul class="list qlist" id="qList"></ul>
   </div>
 </div>
 
