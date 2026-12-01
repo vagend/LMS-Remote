@@ -255,6 +255,7 @@ $miStatus = $menu.Items.Add('Checking...'); $miStatus.Enabled = $false
 [void]$menu.Items.Add('-')
 $miWeb = $menu.Items.Add('Open Lyrion (settings and Material Skin)'); $miWeb.Add_Click({ Start-Process $WebUrl })
 $miRemote = $menu.Items.Add('Open phone remote'); $miRemote.Add_Click({ Start-Process $RemoteUrl })
+$miShare = $menu.Items.Add('Share addresses (with QR codes)...'); $miShare.Add_Click({ Start-Process "http://localhost:$Port/plugins/HomeRemote/html/share.html" })
 $miUpdates = $menu.Items.Add('Updates (Manage Plugins)...'); $miUpdates.Add_Click({ Start-Process $PluginsUrl })
 [void]$menu.Items.Add('-')
 $miRestart = $menu.Items.Add('Restart LMS'); $miRestart.Add_Click({ Restart-Lms })

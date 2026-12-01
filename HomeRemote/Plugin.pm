@@ -3,6 +3,7 @@ package Plugins::HomeRemote::Plugin;
 # Short web addresses for the Home Music remote:
 #   http://<LMS>:9000/tv      -> the TV screen    (/plugins/HomeRemote/html/tv.html)
 #   http://<LMS>:9000/remote  -> the phone remote (/plugins/HomeRemote/html/index.html)
+#   http://<LMS>:9000/share   -> addresses with QR codes (/plugins/HomeRemote/html/share.html)
 # Anything after ? is kept, so /tv?room=Kitchen works. The pages themselves are plain files in HTML/;
 # this module only adds the redirects. LMS matches raw-function paths exactly, so nothing else is caught.
 
@@ -14,6 +15,7 @@ use Slim::Web::Pages;
 my %SHORT = (
 	tv     => 'tv.html',
 	remote => 'index.html',
+	share  => 'share.html',
 );
 
 sub initPlugin {

@@ -7,6 +7,7 @@ A phone remote for Lyrion Music Server (LMS), installed as an LMS add-on.
   **Multi** lets you tick several, or tap a saved set (Downstairs, ...) or All rooms, then Done. Saved sets live on the LMS server,
   so both phones see the same ones. If music is playing where you are, **Move what's playing** takes it to the rooms you pick.
   Tapping a room on **Rooms** switches you to that room and whatever it's playing. The remote asks before taking a room away from other music.
+- **Share:** link at the bottom of Rooms: the phone remote and TV addresses with QR codes, Share and Copy. Also at `http://<LMS address>:9000/share`. The version number is shown under the links.
 - **Rooms shown:** hide players you never use (TVs and other UPnP/DLNA devices), house-wide.
 - **My Music:** search as you type (artists, albums, songs), recent searches, Artists (bands only, or everyone) and Albums A to Z with a letter bar (drag on it: a bubble shows the letter, release to jump),
   Genres & moods (hide genres you don't want, house-wide) and Decades with "Play a mix", Most played, Something different, playlists and favorites.

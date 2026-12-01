@@ -15,6 +15,7 @@ Click the dot for the menu:
 
 - **Open Lyrion**: the LMS web page (settings, Material Skin).
 - **Open phone remote**.
+- **Share addresses (with QR codes)...**: a page with the phone remote and TV addresses, a QR code for each (scan with a phone's camera) and Copy buttons. (Needs remote version 2.5.1 or later.)
 - **Updates (Manage Plugins)...**: opens the LMS page where plugin updates (such as the phone remote) are applied. When LMS says updates are waiting, this item turns bold, the tooltip says "updates", and a pop-up appears once; click the pop-up to go straight there. Tick the updates, click **Apply**, then restart LMS when it asks.
 - **Restart LMS / Start LMS / Stop LMS**: Windows asks "Do you want to allow this app to make changes?" Click **Yes**.
   - **Stop LMS** stays stopped: the dot turns grey ("stopped (by you)") until you choose **Start LMS** or stora restarts. (On stora, Windows treats every LMS stop as a crash and would restart it a minute later; the monitor switches Windows' crash restart off just for the stop and puts it back as it was straight after, so real crashes are still covered.)
