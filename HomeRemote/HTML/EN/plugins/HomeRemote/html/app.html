@@ -94,6 +94,20 @@
   </div>
 </div>
 
+<!-- Whole queue -->
+<div class="full queue" id="queue" hidden role="dialog" aria-modal="true" aria-label="Queue">
+  <div class="in">
+    <div class="bar">
+      <button class="down" type="button" id="qClose" aria-label="Close"><i data-ico="down"></i></button>
+      <div class="place"><div class="lbl">Queue</div><div class="name" id="qPlace"></div></div>
+      <span class="spacer"></span>
+    </div>
+    <div class="btn-row"><button class="btn" type="button" id="qSaveBtn">Save as playlist</button><button class="btn stop" type="button" id="qClearBtn">Clear queue</button></div>
+    <p class="hint" id="qSum"></p>
+    <ul class="list qlist" id="qList"></ul>
+  </div>
+</div>
+
 <div id="sheet" class="sheet" hidden>
   <div class="panel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
     <div class="sheet-head">

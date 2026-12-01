@@ -10,8 +10,12 @@ A phone remote for Lyrion Music Server (LMS), installed as an LMS add-on.
 - **Rooms shown:** hide players you never use (TVs and other UPnP/DLNA devices), house-wide.
 - **My Music:** search as you type (artists, albums, songs), recent searches, Artists (bands only, or everyone) and Albums A to Z with a letter bar (drag on it: a bubble shows the letter, release to jump),
   Genres & moods (hide genres you don't want, house-wide) and Decades with "Play a mix", Most played, Something different, playlists and favorites.
+- **Playlists:** tap one to open its songs: Play, Shuffle, Play next, Add to queue, or tap a song to play the playlist from there.
+  Long lists get a find-as-you-type box; All playlists has the A to Z bar. Same for Spotify playlists and albums.
 - **Spotify:** music only (no podcasts), through the Spotty plugin; search Spotify from the My Music search box.
-- **Now playing:** a bar above the tabs; tap it for the full player (cover, seek, shuffle, repeat, volume, up next).
+  **Edit list** on the main Spotify screen and on Genres & Moods hides entries, house-wide.
+- **Now playing:** a bar above the tabs; tap it for the full player (cover, seek, shuffle, repeat, volume, the next 10 songs).
+- **Queue:** Whole queue in the full player: every song; tap to jump, ✕ to remove, drag ≡ to move, Clear, Save as playlist.
 - **Colors:** six schemes including Auto (follows the phone's light/dark setting), saved on each phone.
 - **Settings > Keep the music going:** one house-wide choice applied to every room.
 
@@ -35,7 +39,7 @@ with that version. When releasing, bump `version.txt` and `HomeRemote/install.xm
 
 The add-on is only a web page (`HomeRemote/HTML/EN/plugins/HomeRemote/html/`). LMS serves it, and the page talks to
 LMS through its JSON-RPC interface (`/jsonrpc.js`). Settings shared by the house are stored as LMS server prefs
-(`plugin.homeremote:roomsets`, `plugin.homeremote:hiddenrooms`, `plugin.homeremote:hiddengenres`, `plugin.homeremote:keepgoing`). No addresses, accounts or passwords are stored in this repository.
+(`plugin.homeremote:roomsets`, `plugin.homeremote:hiddenrooms`, `plugin.homeremote:hiddengenres`, `plugin.homeremote:spotifyhidden`, `plugin.homeremote:keepgoing`). No addresses, accounts or passwords are stored in this repository.
 
 ## Tools
 
