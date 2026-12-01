@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.7.0).
+/* Home Music remote for Lyrion Music Server (version 2.7.1).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -1145,7 +1145,7 @@
         var html = '<div class="ptitle">' + esc(top.name) + '</div><p class="psub">' + t.length + (t.length === 1 ? ' song' : ' songs') + ' · <button class="link" type="button" data-pledit="1">Edit playlist</button></p>';
         html += '<div class="btn-row"><button class="btn primary" type="button" data-plplay="1">▶ Play</button><button class="btn" type="button" data-plshuffle="1">Shuffle</button></div>';
         html += '<div class="btn-row"><button class="btn" type="button" data-plnext="1">Play next</button><button class="btn" type="button" data-pladd="1">Add to queue</button></div>';
-        if (t.length > 25) { html += filterBox('plSongs', 'Find a song in this playlist'); }
+        if (t.length >= 10) { html += filterBox('plSongs', 'Find a song in this playlist'); }
         html += '<ul class="list" id="plSongs">' + t.map(function (s, i) { return row('data-pltrack="' + i + '"', esc(s.title), esc([s.artist, s.album].filter(Boolean).join(' — ')), '<span class="num">' + (i + 1) + '</span>'); }).join('') + '</ul>';
         done(html);
       }).catch(failed);
@@ -1232,6 +1232,16 @@
   function currentSearch() { var last = state.spotifyPath[state.spotifyPath.length - 1]; return last && last.search ? last.search : null; }
   function spotifyPlayer() { var info = targetInfo(); return info.master || (state.players[0] && state.players[0].id); }
   function spName(it) { return it.name || it.title || ''; }
+  // A song: playable with no type (Spotty also gives songs hasitems:1, a small menu, so hasitems can't tell them apart).
+  // A song list (playlist, album, Artist Radio): playable with type 'playlist'.
+  function spIsSong(it) { return !!it.isaudio && (!it.type || it.type === 'audio') && !/^spotify:/.test(spName(it)); }
+  function spIsList(it) { return !!it.isaudio && !!it.hasitems && !spIsSong(it); }
+  // "1. Title by Artist from Album" -> title and "Artist · Album" (cut at the last " from ", then the last " by " before it)
+  function spSongParts(it) {
+    var n = spName(it), f = n.lastIndexOf(' from '), head = f > 0 ? n.slice(0, f) : n, b = head.lastIndexOf(' by ');
+    if (b <= 0) { return { title: n, sub: it.line2 || it.subtitle || '' }; }
+    return { title: head.slice(0, b), sub: head.slice(b + 4) + (f > 0 ? ' · ' + n.slice(f + 6) : '') };
+  }
   // Hidden entries (house-wide): { main: [names], genres: [names] }
   function loadSpHidden() {
     return rpc('', ['pref', SP_HIDDEN_PREF, '?']).then(function (r) { var v = parsePref(r); state.spHidden = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {}; })
@@ -1258,7 +1268,8 @@
       var all = (r.loop_loop || []).filter(function (it) { return !SPOTIFY_HIDE.test(spName(it)); });
       if (!all.length) { $('spotifyBody').innerHTML = '<p class="empty">' + esc(r.title || 'Nothing here. If Spotify is not signed in, check the Spotty settings in LMS.') + '</p>'; return; }
       state.spItems = all;
-      if (last && last.songs) { return renderSpSongs(last, all); }
+      var nSongs = all.filter(spIsSong).length;
+      if (last && (last.songs || (nSongs >= 2 && nSongs * 2 >= all.length))) { return renderSpSongs(last, all); }
       var key = spScreenKey(last), hidden = key ? (state.spHidden[key] || []) : [];
       if (key && state.spEditing === key) { return renderSpEdit(key, all, hidden); }
       var items = all.filter(function (it) { return hidden.indexOf(spName(it)) < 0; });
@@ -1283,9 +1294,10 @@
         if (letters) { var L = letterOf(name); if (L !== lastL) { html += '<li class="letterhead" data-anchor="' + L + '">' + L + '</li>'; letters.push(L); lastL = L; } }
         if (it.type === 'text' || it.type === 'textarea') { html += '<li><p class="hint">' + esc(name) + '</p></li>'; return; }
         var action = /^(follow artist|add album to library)/i.test(name);
-        var songsList = it.isaudio && it.hasitems, opens = (it.hasitems && !it.isaudio) || action;
-        html += row('data-sp="' + esc(it.id) + '" data-name="' + esc(name) + '" data-raw="' + esc(spName(it)) + '" data-opens="' + (opens ? 1 : 0) + '" data-songlist="' + (songsList ? 1 : 0) + '" data-audio="' + (it.isaudio && !it.hasitems ? 1 : 0) + '"',
-          esc(name), it.isaudio && !it.hasitems ? 'Tap to play' : '', action ? '' : thumbImg(it.image ? imgUrl(it.image) : ''), (opens || songsList) && !action, action ? 'action' : '');
+        var song = spIsSong(it), songsList = spIsList(it), opens = (it.hasitems && !it.isaudio) || action;
+        var parts = song ? spSongParts(it) : null;
+        html += row('data-sp="' + esc(it.id) + '" data-name="' + esc(name) + '" data-raw="' + esc(spName(it)) + '" data-opens="' + (opens ? 1 : 0) + '" data-songlist="' + (songsList ? 1 : 0) + '" data-audio="' + (song ? 1 : 0) + '"',
+          esc(parts ? parts.title : name), parts ? esc(parts.sub) : '', action ? '' : thumbImg(it.image ? imgUrl(it.image) : ''), (opens || songsList) && !action, action ? 'action' : '');
       });
       $('spotifyBody').innerHTML = html + '</ul>';
       state.spLetters = letters && letters.length > 3 ? letters : null;
@@ -1295,16 +1307,16 @@
   }
   // A playlist or album: Play, Shuffle, and the songs (tap one to play the list from there).
   function renderSpSongs(last, all) {
-    var songs = all.filter(function (it) { return it.isaudio && !it.hasitems; });
-    var other = all.filter(function (it) { return !(it.isaudio && !it.hasitems) && it.type !== 'search' && it.type !== 'text' && it.type !== 'textarea'; });
+    var songs = all.filter(spIsSong);
+    var other = all.filter(function (it) { return !spIsSong(it) && it.type !== 'search' && it.type !== 'text' && it.type !== 'textarea'; });
     state.spSongs = songs;
     var html = '<div class="ptitle">' + esc(last.name) + '</div><p class="psub">' + songs.length + (songs.length === 1 ? ' song' : ' songs') + '</p>';
     html += '<div class="btn-row"><button class="btn primary" type="button" data-spplay="1"' + (songs.length ? '' : ' disabled') + '>▶ Play</button><button class="btn" type="button" data-spshuffle="1"' + (songs.length ? '' : ' disabled') + '>Shuffle</button></div>';
     html += '<div class="btn-row"><button class="btn" type="button" data-spnext="1">Play next</button><button class="btn" type="button" data-spadd="1">Add to queue</button></div>';
-    if (songs.length > 25) { html += filterBox('spSongList', 'Find a song in this list'); }
+    if (songs.length >= 10) { html += filterBox('spSongList', 'Find a song'); }
     html += '<ul class="list" id="spSongList">' + songs.map(function (it, i) {
-      var name = spName(it), sub = it.line2 || it.subtitle || '';
-      return row('data-sptrack="' + i + '"', esc(name), esc(sub), thumbImg(it.image ? imgUrl(it.image) : ''));
+      var p = spSongParts(it);
+      return row('data-sptrack="' + i + '"', esc(p.title), esc(p.sub), thumbImg(it.image ? imgUrl(it.image) : ''));
     }).join('') + '</ul>';
     if (other.length) {
       html += '<ul class="list">' + other.map(function (it) {
@@ -1363,11 +1375,12 @@
     if (d.spplay) { return playTo([spCmd(last.id), ['playlist', 'shuffle', 0]], 'Playing ' + last.name); }
     if (d.spnext) { var c1 = spCmd(last.id); c1[2] = 'insert'; return playTo([c1], 'Plays next'); }
     if (d.spadd) { var c2 = spCmd(last.id); c2[2] = 'add'; return playTo([c2], 'Added to the queue'); }
-    if (d.spshuffle) { return playTo([spCmd(last.id), ['playlist', 'shuffle', 1]], 'Shuffling ' + last.name); }
+    // shuffle on before loading, so the first song is random too (after loading, LMS keeps the first song first)
+    if (d.spshuffle) { return playTo([['playlist', 'shuffle', 1], spCmd(last.id)], 'Shuffling ' + last.name); }
     // a song: LMS plays the whole list starting at this song (touch-to-play); shuffle off first so the order is the list's
     if (d.sptrack !== undefined) {
       var t = state.spSongs[Number(d.sptrack)];
-      return playTo([['playlist', 'shuffle', 0], spCmd(t.id, ['touchToPlay:1'])], 'Playing ' + spName(t));
+      return playTo([['playlist', 'shuffle', 0], spCmd(t.id, ['touchToPlay:1'])], 'Playing ' + spSongParts(t).title);
     }
     if (!d.sp) { return; }
     if (d.opens === '1' || d.songlist === '1') {
@@ -1376,7 +1389,7 @@
       window.scrollTo(0, 0);
       return showSpotify(d.sp, search);
     }
-    if (d.audio === '1') { playTo([spCmd(d.sp)], 'Playing ' + d.name); }
+    if (d.audio === '1') { playTo([spCmd(d.sp)], 'Playing ' + spSongParts({ name: d.raw }).title); }
   }
   function onCrumbClick(e) {
     var b = e.target.closest('button[data-crumb]'); if (!b) { return; }
