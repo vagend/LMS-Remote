@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.6.0).
+/* Home Music remote for Lyrion Music Server (version 2.6.1).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -15,7 +15,8 @@
     try {
       var b = document.getElementById('fatal');
       if (!b) { b = document.createElement('div'); b.id = 'fatal'; b.className = 'fatal'; document.body.appendChild(b); }
-      b.innerHTML = '<b>Something went wrong in the remote.</b> Tell Claude this message:<pre></pre><small>Version ' + String(VERSION || '') + '</small>';
+      b.innerHTML = '<b>Something went wrong in the remote.</b> Tell Claude this message:<pre></pre><small>Version ' +
+        String(VERSION || '') + '</small>';
       b.querySelector('pre').textContent = msg;
     } catch (e) { /* nothing more we can do */ }
   }
@@ -1437,6 +1438,43 @@
     }).catch(function (e) { $('sheetBody').innerHTML = '<p class="empty">Could not load: ' + esc(e.message) + '</p>'; });
   }
 
+  // ---- Share the addresses (with QR codes to scan from another phone) -------------------------------------------
+  function openShare() {
+    openSheet('Share', '<p class="empty">Loading…</p>');
+    var qr = window.qrcode ? Promise.resolve() : new Promise(function (res) { var sc = document.createElement('script'); sc.src = 'qrcode.js?v=' + encodeURIComponent(VERSION); sc.onload = res; sc.onerror = res; document.body.appendChild(sc); });
+    Promise.all([rpc('', ['serverstatus', 0, 0]).catch(function () { return {}; }), qr]).then(function (r) {
+      var ss = r[0] || {}, ip = ss.ip && ss.ip !== '127.0.0.1' ? ss.ip : location.hostname, port = ss.httpport || location.port || '9000';
+      var base = 'http://' + ip + ':' + port;
+      var links = [{ name: 'Phone remote', url: base + '/remote', note: 'Open in Safari, then Share > Add to Home Screen.' },
+        { name: 'TV screen', url: base + '/tv', note: 'Open in BrowseHere on the TV and bookmark it. Add ?room=Kitchen to always show one room.' }];
+      var html = '';
+      links.forEach(function (l, i) {
+        var svg = '';
+        try { if (window.qrcode) { var q = window.qrcode(0, 'M'); q.addData(l.url); q.make(); svg = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } } catch (e) { svg = ''; }
+        html += '<div class="sharerow"><div class="section">' + esc(l.name) + '</div><div class="shareurl">' + esc(l.url) + '</div>' +
+          (svg ? '<div class="qr" aria-label="QR code for ' + esc(l.name) + '">' + svg + '</div>' : '') +
+          '<p>' + esc(l.note) + '</p><div class="actions"><button class="btn primary" type="button" data-share="' + i + '">' + (navigator.share ? 'Share…' : 'Copy') + '</button>' +
+          (navigator.share ? '<button class="btn" type="button" data-copy="' + i + '">Copy</button>' : '') + '</div></div>';
+      });
+      html += '<p class="vernote">Home Music remote ' + esc(VERSION) + '</p>';
+      $('sheetBody').innerHTML = html;
+      Array.prototype.forEach.call($('sheetBody').querySelectorAll('[data-share],[data-copy]'), function (b) {
+        b.onclick = function () {
+          var l = links[Number(b.dataset.share !== undefined ? b.dataset.share : b.dataset.copy)];
+          if (b.dataset.share !== undefined && navigator.share) { navigator.share({ title: 'Home Music: ' + l.name, url: l.url }).catch(function () { }); return; }
+          copyText(l.url).then(function () { toast('Copied ' + l.url); }, function () { toast('Couldn\'t copy. Press and hold the address to copy it.', true); });
+        };
+      });
+    });
+  }
+  function copyText(t) {
+    if (navigator.clipboard && navigator.clipboard.writeText) { return navigator.clipboard.writeText(t); }
+    return new Promise(function (ok, no) {
+      var ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select();
+      try { if (document.execCommand('copy')) { ok(); } else { no(); } } catch (e) { no(); } ta.remove();
+    });
+  }
+
   // ---- Sheet ------------------------------------------------------------------------------------------
   function openSheet(title, html) { $('sheetTitle').textContent = title; $('sheetBody').innerHTML = html; $('sheet').hidden = false; }
   function closeSheet() { $('sheet').hidden = true; $('sheetBody').innerHTML = ''; chooser = null; }
@@ -1530,6 +1568,8 @@
     document.addEventListener('input', onFilterInput);
     $('colorsBtn').addEventListener('click', openColors);
     $('settingsBtn').addEventListener('click', openSettings);
+    $('shareBtn').addEventListener('click', openShare);
+    $('verNote').textContent = 'Home Music remote ' + VERSION;
     $('sheetBody').addEventListener('click', onSheetClick);
     $('sheetClose').addEventListener('click', closeSheet);
     $('sheet').addEventListener('click', function (e) { if (e.target === $('sheet')) { closeSheet(); } });

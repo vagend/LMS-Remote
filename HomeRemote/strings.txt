@@ -1,0 +1,2 @@
+PLUGIN_HOMEREMOTE
+	EN	Home Music Remote

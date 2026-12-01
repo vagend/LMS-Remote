@@ -317,7 +317,13 @@ mark { background: none; color: var(--accent); font-weight: 700; }
 .dlist { background: var(--panel); border-radius: 14px; padding: 2px 6px; }
 .dlist .qmain { cursor: default; }
 
-/* Error box */
+/* Share sheet, version note, error box */
+.footer-links { flex-wrap: wrap; gap: 12px 20px; }
+.vernote { text-align: center; color: var(--muted); font-size: 12px; margin: 4px 0 90px; }
+.sharerow { border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 4px; }
+.shareurl { font-size: 17px; font-weight: 700; word-break: break-all; margin: 4px 0 8px; user-select: all; -webkit-user-select: all; }
+.qr { width: 180px; max-width: 60%; margin: 4px auto 8px; background: #fff; padding: 6px; border-radius: 10px; }
+.qr svg { display: block; width: 100%; height: auto; }
 .fatal { position: fixed; left: 12px; right: 12px; top: calc(12px + env(safe-area-inset-top, 0px)); z-index: 50; background: #5a2329; color: #fff; padding: 12px 14px; border-radius: 12px; font-size: 14px; }
 .fatal pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; margin: 8px 0; user-select: all; -webkit-user-select: all; }
 .fatal small { opacity: .75; }
