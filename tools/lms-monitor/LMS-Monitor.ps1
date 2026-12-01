@@ -254,7 +254,15 @@ function Show-Problems {
   [void]$form.ShowDialog()
 }
 
-# ---- Share addresses: a small window with Copy buttons (no web page needed) -------------------------
+# ---- Share addresses ------------------------------------------------------------------------------
+# Remote 2.6.4 and later has a share page with a QR code per address (scan it with the phone's camera).
+# On older versions that page is missing (LMS answers with an empty page), so show the Copy window instead.
+function Open-Share {
+  $url = "http://localhost:$Port/plugins/HomeRemote/html/share.html"
+  $ok = $false
+  try { $ok = ((Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri $url).Content.Length -gt 100) } catch { }
+  if ($ok) { Start-Process $url } else { Show-Share }
+}
 function Show-Share {
   $ver = '?'
   try {
@@ -289,7 +297,7 @@ $miStatus = $menu.Items.Add('Checking...'); $miStatus.Enabled = $false
 [void]$menu.Items.Add('-')
 $miWeb = $menu.Items.Add('Open Lyrion (settings and Material Skin)'); $miWeb.Add_Click({ Start-Process $WebUrl })
 $miRemote = $menu.Items.Add('Open phone remote'); $miRemote.Add_Click({ Start-Process $RemoteUrl })
-$miShare = $menu.Items.Add('Share addresses...'); $miShare.Add_Click({ Show-Share })
+$miShare = $menu.Items.Add('Share addresses (QR codes)...'); $miShare.Add_Click({ Open-Share })
 $miUpdates = $menu.Items.Add('Updates (Manage Plugins)...'); $miUpdates.Add_Click({ Start-Process $PluginsUrl })
 [void]$menu.Items.Add('-')
 $miRestart = $menu.Items.Add('Restart LMS'); $miRestart.Add_Click({ Restart-Lms })

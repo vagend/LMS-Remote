@@ -19,6 +19,7 @@ A phone remote for Lyrion Music Server (LMS), installed as an LMS add-on.
 - **Lyrics:** the Lyrics button in the full player. From the music file's lyrics tag, else LRCLIB (lrclib.net, free); timed lyrics highlight the line being sung (tap a line to jump there).
 - **Back** returns to where you were in a long list, with the item you opened in the middle of the screen.
 - **Queue:** Whole queue in the full player: every song; tap to jump, ✕ to remove, drag ≡ to move, Clear, Save as playlist.
+- **Share:** at the bottom of Rooms: the phone remote and TV addresses with a QR code each (scan with another phone's camera), and Share… for Messages or AirDrop. The same page for a computer: `share.html`.
 - **Colors:** six schemes including Auto (follows the phone's light/dark setting), saved on each phone.
 - **Settings > Keep the music going:** one house-wide choice applied to every room.
 

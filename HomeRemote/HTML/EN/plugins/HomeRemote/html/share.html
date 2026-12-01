@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home Music: share</title>
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<style>
+body{margin:0;background:#f4f6f9;color:#141a24;font:16px/1.4 -apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:900px;margin:0 auto;padding:24px 16px}
+h1{font-size:26px;margin:0 0 4px}.lead{color:#5d6878;margin:0 0 20px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.card{background:#fff;border-radius:16px;padding:18px;box-shadow:0 2px 10px rgba(0,0,0,.06)}
+.card h2{margin:0 0 6px;font-size:20px}.url{font-size:18px;font-weight:700;word-break:break-all;user-select:all}
+.qr{width:220px;max-width:100%;margin:12px auto}.qr svg{display:block;width:100%;height:auto}
+.note{color:#5d6878;font-size:14px}button{border:0;border-radius:10px;background:#2563eb;color:#fff;font-size:15px;font-weight:700;padding:10px 16px;cursor:pointer}
+.ver{color:#5d6878;font-size:12px;margin-top:20px;text-align:center}
+</style>
+</head>
+<body><main>
+<h1>Home Music</h1><p class="lead">Scan a code with a phone's camera, or copy an address and send it.</p>
+<div class="cards" id="cards"><p>Loading&hellip;</p></div><p class="ver" id="ver"></p>
+</main>
+<script>
+/* Stays tiny and loads qrcode.js fresh (LMS lets browsers cache html/ files for a week). */
+(function () {
+  var t = String(Date.now());
+  fetch('version.txt?t=' + t, { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : t; }).catch(function () { return t; }).then(function (v) {
+    v = String(v).trim() || t;
+    document.getElementById('ver').textContent = 'Home Music remote ' + v;
+    var sc = document.createElement('script'); sc.src = 'qrcode.js?v=' + v; sc.onload = sc.onerror = draw; document.body.appendChild(sc);
+  });
+  function draw() {
+    fetch('/jsonrpc.js', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 1, method: 'slim.request', params: ['', ['serverstatus', 0, 0]] }) })
+      .then(function (r) { return r.json(); }).catch(function () { return {}; }).then(function (j) {
+        var ss = (j && j.result) || {}, ip = ss.ip && ss.ip !== '127.0.0.1' ? ss.ip : location.hostname, port = ss.httpport || location.port || '9000';
+        var base = 'http://' + ip + ':' + port;
+        var links = [{ name: 'Phone remote', url: base + '/plugins/HomeRemote/html/index.html', note: 'On the phone: open in Safari, then Share > Add to Home Screen.' },
+          { name: 'TV screen', url: base + '/plugins/HomeRemote/html/tv.html', note: 'On the TV: open in BrowseHere and bookmark it. Add ?room=Kitchen to always show one room.' }];
+        var box = document.getElementById('cards'); box.innerHTML = '';
+        links.forEach(function (l) {
+          var c = document.createElement('div'); c.className = 'card';
+          var svg = ''; try { var q = qrcode(0, 'M'); q.addData(l.url); q.make(); svg = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch (e) { }
+          c.innerHTML = '<h2></h2><div class="url"></div><div class="qr">' + svg + '</div><p class="note"></p><button type="button">Copy address</button>';
+          c.querySelector('h2').textContent = l.name; c.querySelector('.url').textContent = l.url; c.querySelector('.note').textContent = l.note;
+          c.querySelector('button').onclick = function () { var b = this; (navigator.clipboard ? navigator.clipboard.writeText(l.url) : Promise.reject()).then(function () { b.textContent = 'Copied'; }, function () { b.textContent = 'Select the address to copy it'; }); };
+          box.appendChild(c);
+        });
+      });
+  }
+})();
+</script>
+</body></html>

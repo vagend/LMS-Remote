@@ -12,17 +12,17 @@
     <plugins>
         <plugin
             name="HomeRemote"
-            version="2.6.3"
+            version="2.6.4"
             target="unix|mac|windows"
             minTarget="8.0"
             maxTarget="*"
-            sha="41e715f89bf6bc6773dbca942d4286cfdbb9b8f7"
-            url="https://raw.githubusercontent.com/vagend/LMS-Remote/main/HomeRemote-2.6.3.zip"
+            sha="f9b223d79419bfe1c52cf8c1a642a0a3a8b6eb43"
+            url="https://raw.githubusercontent.com/vagend/LMS-Remote/main/HomeRemote-2.6.4.zip"
             category="tools"
             creator="Home"
         >
             <title lang="EN">Home Music Remote</title>
-            <desc lang="EN">Phone remote: rooms, Play to (Single or Multi, saved room sets, move what's playing), music search and browsing, playlists, Spotify, full player, queue, lyrics, TV screen, color schemes. Phone: http://(your LMS):9000/plugins/HomeRemote/html/index.html  TV: http://(your LMS):9000/plugins/HomeRemote/html/tv.html</desc>
+            <desc lang="EN">Phone remote: rooms, Play to (Single or Multi, saved room sets, move what's playing), music search and browsing, playlists, Spotify, full player, queue, lyrics, TV screen, color schemes, Share with QR codes. Phone: http://(your LMS):9000/plugins/HomeRemote/html/index.html  TV: http://(your LMS):9000/plugins/HomeRemote/html/tv.html</desc>
             <link>https://github.com/vagend/LMS-Remote</link>
         </plugin>
     </plugins>
