@@ -27,7 +27,7 @@ A phone remote for Lyrion Music Server (LMS), installed as an LMS add-on.
 A big now-playing screen for a TV: cover, song, progress, and lyrics floating over a blurred cover (or cover only, or lyrics only).
 
 1. On the TCL Google TV, install **BrowseHere** from the Google Play Store (same as for the Recipe Box TV screen).
-2. Open `http://<LMS address>:9000/plugins/HomeRemote/html/tv.html` and bookmark it. To always show one room, add `?room=Kitchen`.
+2. Open `http://<LMS address>:9000/tv` and bookmark it. To always show one room, use `http://<LMS address>:9000/tv?room=Kitchen`.
 3. TV remote: press any key to show the buttons; Left/Right to move, OK to press: previous, play/pause, next, volume, **Lyrics/Cover/Lyrics only**, **Room**.
 4. If the TV's screensaver comes on, make its timeout longer in the TV's settings (Settings > System > Ambient mode or Screen saver).
 
@@ -37,7 +37,7 @@ A big now-playing screen for a TV: cover, song, progress, and lyrics floating ov
 2. At the bottom, under **Additional Repositories**, add this address and click **Apply**:
    `https://raw.githubusercontent.com/vagend/LMS-Remote/main/repo.xml`
 3. Tick **HomeRemote**, click **Apply**, and restart LMS when asked.
-4. On your phone, open `http://<LMS address>:9000/plugins/HomeRemote/html/index.html`,
+4. On your phone, open `http://<LMS address>:9000/remote`,
    then in Safari tap **Share > Add to Home Screen**.
 
 ## Updating
@@ -49,7 +49,7 @@ with that version. When releasing, bump `version.txt` and `HomeRemote/install.xm
 
 ## How it works
 
-The add-on is only a web page (`HomeRemote/HTML/EN/plugins/HomeRemote/html/`). LMS serves it, and the page talks to
+The add-on is mostly web pages (`HomeRemote/HTML/EN/plugins/HomeRemote/html/`). `HomeRemote/Plugin.pm` only adds the short addresses `/remote` and `/tv` (redirects to those pages). LMS serves them, and the page talks to
 LMS through its JSON-RPC interface (`/jsonrpc.js`). Settings shared by the house are stored as LMS server prefs
 (`plugin.homeremote:roomsets`, `plugin.homeremote:hiddenrooms`, `plugin.homeremote:hiddengenres`, `plugin.homeremote:spotifyhidden`, `plugin.homeremote:keepgoing`). No addresses, accounts or passwords are stored in this repository.
 
