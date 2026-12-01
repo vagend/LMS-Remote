@@ -1,0 +1,64 @@
+/* Home Music TV screen. Sizes in vw/vh so it reads the same on any TV. */
+[hidden] { display: none !important; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #fff; font-family: Inter, "Segoe UI", Roboto, system-ui, sans-serif; }
+.bg { position: fixed; inset: -6vw; background: #111 center/cover no-repeat; filter: blur(3.5vw) saturate(1.3); transform: scale(1.08); transition: background-image .6s; }
+.shade { position: fixed; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,.72), rgba(0,0,0,.45)); }
+
+/* nothing playing */
+.idle { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.4vw; text-align: center; background: #101318; }
+.idle .clock { font-size: 9vw; font-weight: 300; }
+.idle .iname { font-size: 3vw; font-weight: 700; color: #4f9cf9; }
+.idle .how { font-size: 1.8vw; color: #c9ced8; max-width: 62vw; line-height: 1.5; }
+
+/* now playing */
+.np { position: fixed; inset: 0; display: flex; align-items: center; gap: 4vw; padding: 5vh 5vw 14vh; }
+.left { flex: 0 0 38vw; display: flex; flex-direction: column; gap: 2vh; }
+.art { width: 38vw; max-width: 62vh; aspect-ratio: 1; border-radius: 1.2vw; background: #222 center/cover no-repeat; box-shadow: 0 2vw 5vw rgba(0,0,0,.55); }
+.meta .title { font-size: 3vw; font-weight: 800; line-height: 1.15; text-wrap: balance; }
+.meta .artist { font-size: 2vw; color: #e3e6ec; margin-top: .6vh; }
+.meta .album { font-size: 1.5vw; color: #aab1bd; margin-top: .4vh; }
+.prog .bar { height: .5vw; border-radius: .5vw; background: rgba(255,255,255,.25); overflow: hidden; }
+.prog .bar i { display: block; height: 100%; background: #fff; width: 0; }
+.prog .times { display: flex; justify-content: space-between; font-size: 1.2vw; color: #c9ced8; margin-top: .8vh; font-variant-numeric: tabular-nums; }
+
+.lyr { flex: 1; height: 72vh; overflow: hidden; -webkit-mask-image: linear-gradient(transparent, #000 20%, #000 80%, transparent); mask-image: linear-gradient(transparent, #000 20%, #000 80%, transparent); }
+.lyr-in { padding: 36vh 0; }
+.lyr .line { margin: 0; padding: 1.1vh 0; font-size: 2.9vw; font-weight: 800; line-height: 1.2; color: rgba(255,255,255,.35); transition: color .35s, transform .35s; transform-origin: left center; text-wrap: balance; }
+.lyr .line.now { color: #fff; transform: scale(1.06); text-shadow: 0 .3vw 2vw rgba(0,0,0,.6); }
+.lyr .plain p { margin: 0; font-size: 2.3vw; font-weight: 700; line-height: 1.45; color: rgba(255,255,255,.9); }
+.lyr .msg { font-size: 2vw; color: rgba(255,255,255,.6); }
+.mini { display: none; }
+
+/* modes */
+.mode-cover .lyr { display: none; }
+.mode-cover .left { flex: 1; flex-direction: row; align-items: center; gap: 4vw; }
+.mode-cover .left .art { width: 42vw; max-width: 70vh; flex: none; }
+.mode-cover .meta .title { font-size: 4.2vw; }
+.mode-cover .meta .artist { font-size: 2.6vw; }
+.mode-cover .left { flex-wrap: wrap; align-content: center; }
+.mode-cover .prog { flex: 0 0 100%; }
+.mode-only .left { display: none; }
+.mode-only .lyr { height: 80vh; }
+.mode-only .lyr .line { font-size: 3.8vw; text-align: center; transform-origin: center; }
+.mode-only .lyr .plain p { text-align: center; font-size: 2.8vw; }
+.mode-only .mini { display: block; position: fixed; left: 5vw; bottom: 4vh; font-size: 1.6vw; color: #dfe3ea; }
+
+/* controls: hidden until a key is pressed */
+.controls { position: fixed; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; gap: 1.2vw; padding: 2vh 3vw 3vh;
+  background: linear-gradient(transparent, rgba(0,0,0,.85)); opacity: 0; transform: translateY(2vh); transition: opacity .3s, transform .3s; pointer-events: none; }
+.controls-on .controls { opacity: 1; transform: none; pointer-events: auto; }
+.controls-on.mode-only .mini { display: none; }
+.controls .where { position: absolute; left: 3vw; font-size: 1.4vw; color: #c9ced8; max-width: 26vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.controls button { min-width: 5.2vw; height: 5.2vw; border-radius: 2.6vw; border: .25vw solid transparent; background: rgba(255,255,255,.14); color: #fff; font-size: 2.2vw; padding: 0 1.2vw; }
+.controls button.big { min-width: 6.4vw; height: 6.4vw; border-radius: 3.2vw; font-size: 2.8vw; background: rgba(255,255,255,.24); }
+.controls button.txt { font-size: 1.5vw; font-weight: 700; }
+.controls button:focus { outline: none; border-color: #4f9cf9; background: rgba(79,156,249,.35); transform: scale(1.08); }
+.controls .vol { font-size: 1.5vw; min-width: 3vw; text-align: center; font-variant-numeric: tabular-nums; color: #dfe3ea; }
+
+.picker { position: fixed; inset: 0; background: rgba(0,0,0,.8); display: flex; align-items: center; justify-content: center; z-index: 5; }
+.pk-in { background: #1c1f26; border-radius: 1.4vw; padding: 3vh 3vw; width: 44vw; max-height: 86vh; overflow: auto; }
+.pk-in h2 { margin: 0 0 2vh; font-size: 2.2vw; }
+.pk-in button { display: block; width: 100%; text-align: left; font-size: 1.9vw; padding: 1.4vh 1.4vw; margin: .6vh 0; border-radius: .8vw; border: .25vw solid transparent; background: #252932; color: #fff; }
+.pk-in button:focus { outline: none; border-color: #4f9cf9; background: #2d3a52; }
+.status { position: fixed; right: 3vw; top: 3vh; font-size: 1.4vw; color: #f5b74f; }

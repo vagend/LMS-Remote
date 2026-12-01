@@ -24,7 +24,7 @@ $Port = 9000
 $CheckEverySec = 10
 $HungAfterSec = 180
 $WebUrl = "http://localhost:$Port/"
-$RemoteUrl = "http://localhost:$Port/remote"
+$RemoteUrl = "http://localhost:$Port/plugins/HomeRemote/html/index.html"
 # the normal LMS settings screen, opened on its Manage Plugins tab (the bare plugins page has no folding sections)
 $PluginsUrl = "http://localhost:$Port/Default/settings/index.html?activePage=SETUP_PLUGINS"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
