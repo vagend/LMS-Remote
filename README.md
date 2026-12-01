@@ -3,10 +3,12 @@
 A phone remote for Lyrion Music Server (LMS), installed as an LMS add-on.
 
 - **Rooms:** every room at a glance: what's playing, pause, mute and volume per room, and Stop everything.
-- **Groups:** four saved groups (stored on the LMS server, shared by every phone). Each holds one room or all of them.
-- **Play to:** pick a group or a single room; whatever music you choose plays there. Rooms link up in sync automatically,
-  and the remote asks before moving a room out of other music.
-- **My Music:** search as you type (artists, albums, songs), recent searches, Artists and Albums A to Z with a letter bar (drag on it: a bubble shows the letter, release to jump),
+- **Play to:** pick rooms, not groups. **Single** plays to one room (it leaves any group it was in; the rest keep playing);
+  **Multi** lets you tick several, or tap a saved set (Downstairs, ...) or All rooms, then Done. Saved sets live on the LMS server,
+  so both phones see the same ones. If music is playing where you are, **Move what's playing** takes it to the rooms you pick.
+  Tapping a room on **Rooms** switches you to that room and whatever it's playing. The remote asks before taking a room away from other music.
+- **Rooms shown:** hide players you never use (TVs and other UPnP/DLNA devices), house-wide.
+- **My Music:** search as you type (artists, albums, songs), recent searches, Artists (bands only, or everyone) and Albums A to Z with a letter bar (drag on it: a bubble shows the letter, release to jump),
   Genres & moods (hide genres you don't want, house-wide) and Decades with "Play a mix", Most played, Something different, playlists and favorites.
 - **Spotify:** music only (no podcasts), through the Spotty plugin; search Spotify from the My Music search box.
 - **Now playing:** a bar above the tabs; tap it for the full player (cover, seek, shuffle, repeat, volume, up next).
@@ -33,4 +35,4 @@ with that version. When releasing, bump `version.txt` and `HomeRemote/install.xm
 
 The add-on is only a web page (`HomeRemote/HTML/EN/plugins/HomeRemote/html/`). LMS serves it, and the page talks to
 LMS through its JSON-RPC interface (`/jsonrpc.js`). Settings shared by the house are stored as LMS server prefs
-(`plugin.homeremote:groups`, `plugin.homeremote:keepgoing`). No addresses, accounts or passwords are stored in this repository.
+(`plugin.homeremote:roomsets`, `plugin.homeremote:hiddenrooms`, `plugin.homeremote:hiddengenres`, `plugin.homeremote:keepgoing`). No addresses, accounts or passwords are stored in this repository.

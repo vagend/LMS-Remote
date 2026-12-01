@@ -1,18 +1,21 @@
-/* Home Music remote for Lyrion Music Server (version 2.1.1).
+/* Home Music remote for Lyrion Music Server (version 2.2.0).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
  * favorites items|playlist, spotty items|playlist, dontstopthemusicsetting, playerpref, pref.
  *
- * Saved on the LMS server (shared by every phone): the four groups, the keep-the-music-going choice.
- * Saved on each phone: color scheme, Play to choice, recent searches.
+ * Saved on the LMS server (shared by every phone): saved room sets, hidden rooms, hidden genres, the keep-the-music-going choice.
+ * Saved on each phone: color scheme, Play to rooms and Single/Multi mode, recent searches, the artists list choice.
  */
 (function () {
   'use strict';
 
   var POLL_MS = 2500;
   var BIG = 10000;
-  var GROUPS_PREF = 'plugin.homeremote:groups';
+  var GROUPS_PREF = 'plugin.homeremote:groups'; // version 2.1 only: read once to carry saved groups over
+  var SETS_PREF = 'plugin.homeremote:roomsets';
+  var HIDDEN_ROOMS_PREF = 'plugin.homeremote:hiddenrooms';
+  var SETS_RELOAD_MS = 15000;
   var KEEP_PREF = 'plugin.homeremote:keepgoing';
   var HIDDEN_GENRES_PREF = 'plugin.homeremote:hiddengenres';
   var KEEP_CHECK_MS = 30000;
@@ -21,8 +24,8 @@
     'Songs': 'Liked songs', 'Home': 'Spotify home (made for you)', 'Top Tracks': 'Top tracks chart' };
 
   var state = {
-    players: [], status: {}, muted: {},
-    groups: null, target: null,
+    players: [], allPlayers: [], hidden: [], status: {}, muted: {},
+    sets: null, target: null, setsAt: 0,
     tab: 'rooms', mstack: [], cache: {}, randomPicks: null,
     spotifyPath: [], expanded: {},
     keep: { value: null, label: '', lastCheck: 0 },
@@ -97,9 +100,10 @@
     openSheet('Colors', html);
   }
 
-  // ---- Rooms, sync sets and saved groups -----------------------------------------------------
+  // ---- Rooms, sync sets, hidden rooms and saved room sets --------------------------------------
+  // state.players holds only the rooms shown in the remote (hidden rooms left out); state.allPlayers holds every connected one.
   function player(id) { return state.players.filter(function (p) { return p.id === id; })[0]; }
-  function nameOf(id) { var p = player(id); return p ? p.name : 'Unplugged room'; }
+  function nameOf(id) { var p = player(id) || state.allPlayers.filter(function (q) { return q.id === id; })[0]; return p ? p.name : 'Unplugged room'; }
   function connected(id) { return !!player(id); }
   // All rooms currently playing in sync with this one (including itself), master first.
   function syncSet(id) {
@@ -109,131 +113,172 @@
     return set.filter(function (x, i) { return set.indexOf(x) === i && connected(x); });
   }
   function sameMembers(a, b) { return a.length === b.length && a.every(function (x) { return b.indexOf(x) >= 0; }); }
-  function members(gi) { return (state.groups[gi].rooms || []).filter(connected); }
-  function groupLive(gi) {
-    var m = members(gi); if (!m.length) { return false; }
-    var set = syncSet(m[0]);
-    if (!m.every(function (x) { return set.indexOf(x) >= 0; })) { return false; }
-    var st = state.status[set[0]] || {};
-    return m.length > 1 || st.mode === 'play' || st.mode === 'pause';
+  function songOf(id) { var st = state.status[id] || {}; var s = (st.playlist_loop && st.playlist_loop[0]) || {}; return s.title || st.current_title || ''; }
+  function hasMusic(id) { var st = state.status[id] || {}; return (st.mode === 'play' || st.mode === 'pause') && !!songOf(id); }
+  function listNames(ids) {
+    var n = ids.map(nameOf);
+    return n.length <= 3 ? n.join(' + ') : n.slice(0, 2).join(' + ') + ' + ' + (n.length - 2) + ' more';
   }
-  function groupForSet(set) {
-    if (set.length < 2) { return -1; }
-    for (var i = 0; i < state.groups.length; i++) { if (sameMembers(members(i), set)) { return i; } }
-    return -1;
-  }
-  function targetInfo(key) {
-    if (key && key.charAt(0) === 'g') {
-      var gi = Number(key.slice(1)), g = state.groups[gi], m = members(gi);
-      var master = groupLive(gi) ? syncSet(m[0])[0] : m[0];
-      return { key: key, name: g.name, rooms: m, group: gi, master: master, live: groupLive(gi) };
-    }
-    var id = key ? key.slice(2) : null;
-    return { key: key, name: nameOf(id), rooms: connected(id) ? [id] : [], group: -1, master: id, live: true };
-  }
-  function roomsText(info) { if (!info.rooms.length) { return 'No connected rooms'; } return info.group < 0 ? 'Single room' : info.rooms.map(nameOf).join(' + '); }
-  function defaultGroups() {
-    return [{ name: 'Whole house', rooms: state.players.map(function (p) { return p.id; }) },
-      { name: 'Group 2', rooms: [] }, { name: 'Group 3', rooms: [] }, { name: 'Group 4', rooms: [] }];
-  }
-  function loadGroups() {
-    return rpc('', ['pref', GROUPS_PREF, '?']).then(function (r) {
-      var g = null; try { g = JSON.parse(r._p2 || 'null'); } catch (e) { g = null; }
-      state.groups = (g && g.length === 4) ? g : defaultGroups();
-    }).catch(function () { state.groups = defaultGroups(); });
-  }
-  function saveGroups() { return rpc('', ['pref', GROUPS_PREF, JSON.stringify(state.groups)]).catch(fail); }
-  function setTarget(key) { state.target = key; local('hr.target', key); }
 
-  // ---- Playing music in the Play to place ------------------------------------------------------
-  // Rooms that would have to leave other music, so we can ask first.
-  function clashesFor(info) {
-    var out = [];
-    info.rooms.forEach(function (id) {
-      var set = syncSet(id);
-      var others = set.filter(function (x) { return info.rooms.indexOf(x) < 0; });
-      var playing = (state.status[set[0]] || {}).mode === 'play';
-      if (others.length && playing) { out.push({ room: nameOf(id), with: others.map(nameOf).join(' + '), alone: info.group < 0 }); }
-    });
-    // rooms playing along with an already-linked group that are not part of it
-    if (info.rooms.length && info.group >= 0 && info.live) {
-      syncSet(info.master).forEach(function (x) {
-        if (info.rooms.indexOf(x) < 0 && (state.status[x] || {}).mode === 'play') { out.push({ room: nameOf(x), leaving: true }); }
+  // Saved room sets (house-wide): [{ name, rooms: [player ids] }]. Version 2.1 kept four "groups"; those move over once.
+  function parsePref(r) { var v = null; try { v = JSON.parse((r && r._p2) || 'null'); } catch (e) { v = null; } return v; }
+  function loadSets() {
+    return rpc('', ['pref', SETS_PREF, '?']).then(function (r) {
+      var v = parsePref(r);
+      if (Array.isArray(v)) { state.sets = v; return; }
+      return rpc('', ['pref', GROUPS_PREF, '?']).then(function (g) {
+        var old = parsePref(g) || [];
+        // "Whole house" was 2.1's built-in first group; Play to now has an All rooms button instead
+        state.sets = old.filter(function (x) { return x && x.rooms && x.rooms.length > 1 && x.name !== 'Whole house'; }).map(function (x) { return { name: x.name, rooms: x.rooms }; });
+        return saveSets();
       });
+    }).catch(function () { if (!state.sets) { state.sets = []; } });
+  }
+  function saveSets() { return rpc('', ['pref', SETS_PREF, JSON.stringify(state.sets)]).catch(fail); }
+  function setFor(rooms) {
+    for (var i = 0; i < state.sets.length; i++) {
+      var m = (state.sets[i].rooms || []).filter(connected);
+      if (m.length > 1 && sameMembers(m, rooms)) { return state.sets[i]; }
     }
+    return null;
+  }
+  function loadHidden() {
+    return rpc('', ['pref', HIDDEN_ROOMS_PREF, '?']).then(function (r) { var v = parsePref(r); state.hidden = Array.isArray(v) ? v : []; })
+      .catch(function () { /* keep what we had */ });
+  }
+
+  // ---- Play to: the rooms this phone is playing to ----------------------------------------------
+  // state.target = { rooms: [ids], follow: bool, title: last song seen }.
+  // follow: the target is "the music I'm listening to": if other rooms join or leave that music, the target follows it.
+  // When you pick rooms in Play to without bringing music, follow is off until you play something there.
+  function setTarget(rooms, follow) {
+    state.target = { rooms: rooms.slice(), follow: !!follow, title: state.target ? state.target.title : '' };
+    local('hr.target2', JSON.stringify(state.target));
+  }
+  function loadTarget() {
+    var t = null; try { t = JSON.parse(local('hr.target2') || 'null'); } catch (e) { t = null; }
+    if (t && Array.isArray(t.rooms)) { state.target = t; return; }
+    var old = local('hr.target'); // version 2.1: "p:<id>" for one room, "g<n>" for a group
+    state.target = { rooms: old && old.indexOf('p:') === 0 ? [old.slice(2)] : [], follow: true, title: '' };
+  }
+  function targetInfo() {
+    var rooms = ((state.target && state.target.rooms) || []).filter(connected);
+    var set = rooms.length ? syncSet(rooms[0]) : [];
+    var together = rooms.length > 0 && sameMembers(set, rooms);
+    var master = together ? set[0] : rooms[0];
+    var saved = rooms.length > 1 ? setFor(rooms) : null;
+    return { rooms: rooms, master: master, live: together && hasMusic(master), name: rooms.length ? (saved ? saved.name : listNames(rooms)) : 'No room picked' };
+  }
+  // Keep a following target in step with what the other phone did: rooms that joined our music are added,
+  // rooms that were taken away to play something else are dropped.
+  function reconcileTarget() {
+    var t = state.target;
+    if (!t) { return; }
+    var rooms = t.rooms.filter(connected);
+    if (!rooms.length) {
+      var playingRoom = state.players.filter(function (p) { return hasMusic(p.id) && (state.status[p.id] || {}).mode === 'play'; })[0] || state.players[0];
+      if (playingRoom) { setTarget(hasMusic(playingRoom.id) ? syncSet(playingRoom.id) : [playingRoom.id], true); }
+      return;
+    }
+    if (!t.follow) { return; }
+    var best = null;
+    rooms.forEach(function (id) {
+      var set = syncSet(id), m = set[0];
+      if (!hasMusic(m)) { return; }
+      var score = (t.title && songOf(m) === t.title ? 100 : 0) + set.filter(function (x) { return rooms.indexOf(x) >= 0; }).length;
+      if (!best || score > best.score) { best = { set: set, score: score }; }
+    });
+    if (best && !sameMembers(best.set, t.rooms)) { setTarget(best.set, true); }
+  }
+
+  // ---- Playing music in the Play to rooms ------------------------------------------------------------
+  // Rooms in `rooms` that are playing other music along with rooms outside `rooms`, so we can ask first.
+  function clashesFor(rooms, except) {
+    var out = [], seen = {};
+    rooms.forEach(function (id) {
+      if (except && except.indexOf(id) >= 0) { return; }
+      var set = syncSet(id), others = set.filter(function (x) { return rooms.indexOf(x) < 0; });
+      if ((state.status[set[0]] || {}).mode !== 'play' || seen[id]) { return; }
+      seen[id] = true;
+      out.push({ room: nameOf(id), song: songOf(set[0]), with: others.length ? listNames(others) : '' });
+    });
     return out;
   }
-  function confirmClashes(clashes) {
+  function confirmClashes(clashes, title) {
     if (!clashes.length) { return Promise.resolve(true); }
     return new Promise(function (resolve) {
       var html = '<div class="warnbox">' + clashes.map(function (c) {
-        if (c.leaving) { return '<b>' + esc(c.room) + '</b> is playing along and will stop.'; }
-        return '<b>' + esc(c.room) + '</b> is playing with ' + esc(c.with) + (c.alone ? ' and will leave them to play on its own.' : ' and will move here.');
-      }).join('<br>') + '</div><p>The other rooms keep playing.</p>' +
-        '<div class="actions"><button class="btn go" type="button" id="mvGo">Move and play</button><button class="btn" type="button" id="mvNo">Cancel</button></div>';
-      openSheet(clashes.length === 1 && clashes[0].alone ? 'Play on its own?' : 'Move rooms?', html);
+        return '<b>' + esc(c.room) + '</b> is playing ' + (c.song ? '“' + esc(c.song) + '”' : 'other music') + (c.with ? ' with ' + esc(c.with) : '') + '.';
+      }).join('<br>') + '</div><p>' + (clashes.length === 1 ? 'It switches' : 'They switch') + ' to your music. Any other rooms keep playing what they were playing.</p>' +
+        '<div class="actions"><button class="btn go" type="button" id="mvGo">Switch</button><button class="btn" type="button" id="mvNo">Cancel</button></div>';
+      openSheet(title || 'Take over these rooms?', html);
       $('mvGo').onclick = function () { closeSheet(); resolve(true); };
       $('mvNo').onclick = function () { closeSheet(); resolve(false); };
     });
   }
-  // Link (or split off) the rooms so the target plays as one; returns the room to send music to.
+  // Link the rooms so they play as one; returns the room to send music to.
   // In LMS, a room that leaves a sync group stops on its own and the rest keep playing (StreamingController::unsync).
-  function prepare(info) {
-    var jobs = [], rooms = info.rooms;
-    if (info.group < 0) {
-      // single room: just take it out of any group
-      if (syncSet(info.master).length > 1) { jobs.push(function () { return rpc(info.master, ['sync', '-']); }); }
-      return seq(jobs).then(function () { return info.master; });
-    }
-    var master = info.master;
-    if (info.live) {
-      // group already linked: only rooms that joined it from outside leave
-      syncSet(master).forEach(function (x) { if (rooms.indexOf(x) < 0) { jobs.push(function () { return rpc(x, ['sync', '-']); }); } });
-    } else {
-      // take each of our rooms out of any group that has other rooms in it, then link them up
-      rooms.forEach(function (x) {
-        var set = syncSet(x);
-        if (set.some(function (y) { return rooms.indexOf(y) < 0; })) { jobs.push(function () { return rpc(x, ['sync', '-']); }); }
-      });
-      rooms.forEach(function (x) { if (x !== master) { jobs.push(function () { return rpc(master, ['sync', x]); }); } });
-    }
+  function prepare(rooms) {
+    var set0 = syncSet(rooms[0]);
+    if (sameMembers(set0, rooms)) { return Promise.resolve(set0[0]); }
+    var jobs = [], leaving = {}, master = rooms[0];
+    rooms.forEach(function (x) {
+      var set = syncSet(x);
+      if (set.some(function (y) { return rooms.indexOf(y) < 0; })) { leaving[x] = true; jobs.push(function () { return rpc(x, ['sync', '-']); }); }
+    });
+    var masterSet = leaving[master] ? [master] : syncSet(master);
+    rooms.forEach(function (x) {
+      if (x === master || (!leaving[x] && masterSet.indexOf(x) >= 0)) { return; }
+      jobs.push(function () { return rpc(master, ['sync', x]); });
+    });
     return seq(jobs).then(function () { return master; });
   }
   // cmds: list of LMS commands to send to the room(s), in order.
   function playTo(cmds, label) {
-    var info = targetInfo(state.target);
-    if (!info.rooms.length) { toast(info.name + ' has no connected rooms. Pick another Play to.', true); return Promise.resolve(); }
-    return confirmClashes(clashesFor(info)).then(function (ok) {
+    var info = targetInfo();
+    if (!info.rooms.length) { openChooser(); return Promise.resolve(); }
+    return confirmClashes(clashesFor(info.rooms, info.live ? syncSet(info.master) : null)).then(function (ok) {
       if (!ok) { return; }
-      return prepare(info).then(function (master) {
+      return prepare(info.rooms).then(function (master) {
         return seq(cmds.map(function (c) { return function () { return rpc(master, c); }; }));
       }).then(function () {
-        toast((label || 'Playing') + ' in ' + info.name + (info.rooms.length > 1 ? ' (' + info.rooms.length + ' rooms)' : ''));
+        setTarget(info.rooms, true);
+        toast((label || 'Playing') + ' in ' + info.name);
         setTimeout(refresh, 500);
       });
     }).catch(fail);
   }
+  // Move the music playing in `from` (a sync set) to `rooms`: new rooms join it first (so the song carries on),
+  // then rooms that aren't wanted any more leave it and stop.
+  function moveMusic(from, rooms) {
+    var master = from[0];
+    var add = rooms.filter(function (x) { return from.indexOf(x) < 0; });
+    var drop = from.filter(function (x) { return rooms.indexOf(x) < 0; });
+    return confirmClashes(clashesFor(add), 'Move your music here?').then(function (ok) {
+      if (!ok) { return false; }
+      var jobs = [];
+      add.forEach(function (x) { if (syncSet(x).length > 1) { jobs.push(function () { return rpc(x, ['sync', '-']); }); } });
+      add.forEach(function (x) { jobs.push(function () { return rpc(master, ['sync', x]); }); });
+      drop.forEach(function (x) { jobs.push(function () { return rpc(x, ['sync', '-']); }); jobs.push(function () { return rpc(x, ['stop']); }); });
+      return seq(jobs).then(function () { return true; });
+    });
+  }
 
   // ---- Rooms tab -------------------------------------------------------------------------------
-  function roomContext(id) {
-    var set = syncSet(id), gi = groupForSet(set);
-    if (gi >= 0) { return { key: 'g' + gi, tag: 'with ' + state.groups[gi].name }; }
-    if (set.length > 1) { return { key: 'p:' + id, tag: 'with ' + set.filter(function (x) { return x !== id; }).map(nameOf).join(' + ') }; }
-    return { key: 'p:' + id, tag: '' };
-  }
+  function inTarget(id) { return !!state.target && state.target.rooms.indexOf(id) >= 0; }
   function renderRooms() {
     if (isDragging()) { return; }
     var playing = 0, html = '';
     state.players.forEach(function (p) {
       var st = state.status[p.id] || {}, song = (st.playlist_loop && st.playlist_loop[0]) || {};
-      var title = song.title || st.current_title || '', on = st.mode === 'play', ctx = roomContext(p.id);
-      var vol = Math.max(0, Math.round(Math.abs(Number(st['mixer volume'] || 0)))), muted = !!state.muted[p.id];
+      var title = song.title || st.current_title || '', on = st.mode === 'play', set = syncSet(p.id);
+      var vol = shownVol(p.id), muted = !!state.muted[p.id], isTarget = inTarget(p.id);
+      var tag = set.length > 1 ? 'with ' + listNames(set.filter(function (x) { return x !== p.id; })) : '';
       if (on) { playing++; }
-      var isTarget = state.target === ctx.key;
       html += '<section class="rm' + (isTarget ? ' target' : '') + '" aria-label="' + esc(p.name) + '"><div class="rm-head">';
       html += '<div class="rm-art" style="' + (title ? 'background-image:url(\'' + esc(currentCover(p.id, 100, title)) + '\')' : '') + '"></div>';
       html += '<button class="rm-main" type="button" data-pickroom="' + esc(p.id) + '"><div class="rm-name">' + esc(p.name) +
-        (ctx.tag ? '<span class="tag">' + esc(ctx.tag) + '</span>' : '') + (isTarget ? '<span class="tag pt">Play to</span>' : '') + '</div>';
+        (tag ? '<span class="tag">' + esc(tag) + '</span>' : '') + (isTarget ? '<span class="tag pt">Play to</span>' : '') + '</div>';
       html += '<div class="rm-song">' + (title ? '<b>' + esc(title) + '</b>' + (song.artist ? ' · ' + esc(song.artist) : '') + (st.mode === 'pause' ? ' (paused)' : '') : 'Nothing playing') + '</div></button>';
       html += '<button class="icon-btn' + (on ? ' on' : '') + '" type="button" data-rpp="' + esc(p.id) + '"' + (title ? '' : ' disabled') + ' aria-label="' + (on ? 'Pause ' : 'Play ') + esc(p.name) + '">' + (on ? ICONS.pause : ICONS.play) + '</button></div>';
       html += '<div class="vol"><button class="icon-btn' + (muted ? ' muted' : '') + '" type="button" data-mute="' + esc(p.id) + '" aria-pressed="' + muted + '" aria-label="' + (muted ? 'Unmute ' : 'Mute ') + esc(p.name) + '">' + (muted ? ICONS.muted : ICONS.volLow) + '</button>';
@@ -244,7 +289,6 @@
     $('houseSum').innerHTML = playing ? '<b>' + playing + ' of ' + state.players.length + '</b> rooms playing' : 'Nothing playing';
     $('stopAll').disabled = !playing;
   }
-  function isDragging() { var a = document.activeElement; return a && a.type === 'range'; }
 
   var stopArmed = null;
   function onStopAll() {
@@ -258,134 +302,201 @@
     Promise.all(state.players.map(function (p) { return rpc(p.id, ['stop']); }))
       .then(function () { toast('Stopped in every room'); setTimeout(refresh, 400); }).catch(fail);
   }
+  // Tapping a room on Rooms switches you to that room and what it's playing.
   function onRoomsClick(e) {
     var b = e.target.closest('button'); if (!b) { return; }
     var d = b.dataset;
-    if (d.pickroom) { setTarget(roomContext(d.pickroom).key); showTab('music'); toast('Pick music for ' + targetInfo(state.target).name); return; }
+    if (d.pickroom) {
+      var set = syncSet(d.pickroom);
+      if (hasMusic(set[0])) { setTarget(set, true); render(); openFull(); } else { setTarget([d.pickroom], false); showTab('music'); }
+      return;
+    }
     if (d.rpp) { var st = state.status[d.rpp] || {}; rpc(d.rpp, st.mode === 'play' ? ['pause', '1'] : ['pause', '0']).then(function () { setTimeout(refresh, 300); }).catch(fail); return; }
     if (d.mute) { var m = !state.muted[d.mute]; state.muted[d.mute] = m; renderRooms(); rpc(d.mute, ['mixer', 'muting', m ? 1 : 0]).then(function () { toast((m ? 'Muted ' : 'Unmuted ') + nameOf(d.mute)); }).catch(fail); }
   }
 
-  // ---- Groups tab ------------------------------------------------------------------------------
-  function renderGroups() {
-    if (isDragging() || document.querySelector('.g-name-input')) { return; }
-    var html = '';
-    state.groups.forEach(function (g, i) {
-      var key = 'g' + i, m = members(i), live = groupLive(i), master = live ? syncSet(m[0])[0] : null;
-      var st = master ? (state.status[master] || {}) : {}, song = (st.playlist_loop && st.playlist_loop[0]) || {};
-      html += '<section class="group' + (live ? ' live' : '') + (state.target === key ? ' target' : '') + '" aria-label="' + esc(g.name) + '">';
-      html += '<div class="g-head"><span class="g-slot">' + (i + 1) + '</span><button class="g-name" type="button" data-rename="' + i + '" aria-label="Rename ' + esc(g.name) + '">' + esc(g.name) + '</button>';
-      html += '<span class="badge' + (live ? ' live' : '') + '">' + (live ? (st.mode === 'play' ? 'Playing' : 'Paused') : 'Off') + '</span></div><div class="zones">';
-      if (!(g.rooms || []).length) { html += '<span class="zone off">No rooms yet</span>'; }
-      (g.rooms || []).forEach(function (id) {
-        if (!connected(id)) { html += '<span class="zone off">Unplugged room</span>'; return; }
-        var set = syncSet(id), away = !live && set.length > 1;
-        html += '<span class="zone' + (away ? ' away' : '') + '">' + esc(nameOf(id)) + (away ? ' · with ' + esc(set.filter(function (x) { return x !== id; }).map(nameOf).join(' + ')) : '') + '</span>';
-      });
-      html += '</div>';
-      if (live && song.title) { html += '<div class="now"><b>' + esc(song.title) + '</b>' + (song.artist ? ' · ' + esc(song.artist) : '') + '</div>'; }
-      html += '<div class="g-actions"><button class="btn primary" type="button" data-pickmusic="' + i + '"' + (m.length ? '' : ' disabled') + '>Choose music</button>';
-      if (live) { html += '<button class="btn" type="button" data-stopgroup="' + i + '">Stop</button>'; }
-      html += '<button class="btn" type="button" data-edit="' + i + '">Edit rooms</button></div>';
-      if (live && m.length > 1) {
-        var vols = m.map(function (id) { return Math.abs(Number((state.status[id] || {})['mixer volume'] || 0)); });
-        var avg = Math.round(vols.reduce(function (a, b) { return a + b; }, 0) / vols.length);
-        html += '<div class="vol"><label class="master" for="gv-' + i + '">All rooms</label><input id="gv-' + i + '" type="range" min="0" max="100" value="' + avg + '" data-gvol="' + i + '" data-start="' + avg + '"><output>' + avg + '</output></div>';
-        if (state.expanded[i]) {
-          m.forEach(function (id, k) {
-            html += '<div class="vol"><label for="gr-' + i + '-' + k + '">' + esc(nameOf(id)) + '</label><input id="gr-' + i + '-' + k + '" type="range" min="0" max="100" value="' + vols[k] + '" data-vol="' + esc(id) + '"><output>' + vols[k] + '</output></div>';
-          });
-        }
-        html += '<button class="more" type="button" data-expand="' + i + '">' + (state.expanded[i] ? 'Hide room volumes ▴' : 'Room volumes ▾') + '</button>';
-      }
-      html += '</section>';
-    });
-    $('groups').innerHTML = html;
+  // ---- Volume: smooth while dragging -----------------------------------------------------------------
+  // While a finger is on a slider the screen isn't redrawn (that made sliders jump back), changes are sent
+  // a few times a second, and the value you set is shown until the server has caught up.
+  var VOL_SEND_MS = 150, VOL_HOLD_MS = 3000;
+  var slider = { el: null, until: 0 }, pendingVol = {};
+  function isDragging() {
+    var a = document.activeElement;
+    return !!slider.el || Date.now() < slider.until || (a && a.type === 'range');
   }
-  function openEditGroup(i) {
-    var g = state.groups[i], html = '<p>Pick the rooms in this group. One room or all of them.</p>';
-    state.players.forEach(function (p) {
-      var set = syncSet(p.id);
-      html += '<label class="check"><input type="checkbox" value="' + esc(p.id) + '" id="ge-' + esc(p.id) + '"' + ((g.rooms || []).indexOf(p.id) >= 0 ? ' checked' : '') + '> ' + esc(p.name) +
-        (set.length > 1 ? '<small>playing with ' + esc(set.filter(function (x) { return x !== p.id; }).map(nameOf).join(' + ')) + '</small>' : '') + '</label>';
-    });
-    var offline = (g.rooms || []).filter(function (id) { return !connected(id); });
-    if (offline.length) { html += '<p style="margin-top:10px">This group also includes ' + offline.length + ' room' + (offline.length > 1 ? 's that are' : ' that is') + ' not connected right now. ' + (offline.length > 1 ? 'They stay' : 'It stays') + ' in the group.</p>'; }
-    html += '<div class="actions"><button class="btn" type="button" id="geAll">All rooms</button><button class="btn primary" type="button" id="geDone">Done</button></div>';
-    openSheet(g.name, html);
-    $('geAll').onclick = function () { Array.prototype.forEach.call($('sheetBody').querySelectorAll('input[type=checkbox]'), function (c) { c.checked = true; }); };
-    $('geDone').onclick = function () {
-      var picked = Array.prototype.filter.call($('sheetBody').querySelectorAll('input[type=checkbox]'), function (c) { return c.checked; }).map(function (c) { return c.value; });
-      g.rooms = picked.concat(offline);
-      closeSheet(); saveGroups().then(function () { render(); toast(g.name + ': ' + (picked.length ? picked.map(nameOf).join(', ') : 'no rooms')); });
-    };
+  function serverVol(id) { return Math.max(0, Math.round(Math.abs(Number((state.status[id] || {})['mixer volume'] || 0)))); }
+  function shownVol(id) { var p = pendingVol[id]; return p && Date.now() < p.until ? p.v : serverVol(id); }
+  function sendVol(id, v) {
+    v = Math.max(0, Math.min(100, Math.round(v)));
+    pendingVol[id] = { v: v, until: Date.now() + VOL_HOLD_MS };
+    return rpc(id, ['mixer', 'volume', String(v)]).catch(fail);
   }
-  function renameGroup(i, btn) {
-    var input = document.createElement('input');
-    input.className = 'g-name-input'; input.value = state.groups[i].name; input.id = 'gn-' + i; input.maxLength = 24;
-    input.setAttribute('aria-label', 'Group name');
-    btn.replaceWith(input); input.focus(); input.select();
-    var done = false;
-    function finish() { if (done) { return; } done = true; var v = input.value.trim(); if (v && v !== state.groups[i].name) { state.groups[i].name = v; saveGroups(); } input.remove(); render(); }
-    input.addEventListener('blur', finish);
-    input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { input.blur(); } });
+  // One slider for several rooms moves each of them by the same amount from where they were when you touched it.
+  function volRooms(el) {
+    if (el.dataset.vol) { return [el.dataset.vol]; }
+    if (el.id === 'fVol') { return targetInfo().rooms; }
+    return [];
   }
-  function onGroupsClick(e) {
-    var b = e.target.closest('button'); if (!b) { return; }
-    var d = b.dataset;
-    if (d.rename !== undefined) { return renameGroup(Number(d.rename), b); }
-    if (d.edit !== undefined) { return openEditGroup(Number(d.edit)); }
-    if (d.expand !== undefined) { state.expanded[d.expand] = !state.expanded[d.expand]; return renderGroups(); }
-    if (d.pickmusic !== undefined) { setTarget('g' + d.pickmusic); showTab('music'); return toast('Pick music for ' + state.groups[d.pickmusic].name); }
-    if (d.stopgroup !== undefined) {
-      var m = members(Number(d.stopgroup)), master = syncSet(m[0])[0];
-      return rpc(master, ['stop']).then(function () { return seq(m.filter(function (x) { return x !== master; }).map(function (x) { return function () { return rpc(x, ['sync', '-']); }; })); })
-        .then(function () { toast(state.groups[d.stopgroup].name + ' stopped'); setTimeout(refresh, 400); }).catch(fail);
-    }
+  function volStart(el) {
+    if (slider.el === el) { return; }
+    slider.el = el; slider.base = {}; slider.start = Number(el.value); slider.last = 0; slider.timer = null;
+    volRooms(el).forEach(function (id) { slider.base[id] = shownVol(id); });
   }
-  // Volume: a room slider sets that room; a group's "All rooms" slider moves every room by the same amount.
+  function volApply(el) {
+    var rooms = volRooms(el);
+    if (el.dataset.vol) { rooms.forEach(function (id) { sendVol(id, Number(el.value)); }); return; }
+    var delta = Number(el.value) - slider.start;
+    rooms.forEach(function (id) { sendVol(id, (slider.base[id] !== undefined ? slider.base[id] : shownVol(id)) + delta); });
+  }
   function onVolInput(e) {
-    var t = e.target; if (t.type !== 'range') { return; }
-    if (t.nextElementSibling) { t.nextElementSibling.textContent = t.value; }
+    var t = e.target; if (t.type !== 'range' || !(t.dataset.vol || t.id === 'fVol')) { return; }
+    volStart(t);
+    if (t.nextElementSibling && t.nextElementSibling.tagName === 'OUTPUT') { t.nextElementSibling.textContent = t.value; }
+    var now = Date.now();
+    if (now - slider.last >= VOL_SEND_MS) { slider.last = now; volApply(t); }
+    else { clearTimeout(slider.timer); slider.timer = setTimeout(function () { slider.last = Date.now(); volApply(t); }, VOL_SEND_MS); }
   }
-  function onVolChange(e) {
-    var t = e.target; if (t.type !== 'range') { return; }
-    if (t.dataset.vol) { rpc(t.dataset.vol, ['mixer', 'volume', String(t.value)]).then(function () { setTimeout(refresh, 300); }).catch(fail); }
-    if (t.dataset.gvol !== undefined) {
-      var delta = Number(t.value) - Number(t.dataset.start);
-      Promise.all(members(Number(t.dataset.gvol)).map(function (id) {
-        var v = Math.max(0, Math.min(100, Math.abs(Number((state.status[id] || {})['mixer volume'] || 0)) + delta));
-        return rpc(id, ['mixer', 'volume', String(Math.round(v))]);
-      })).then(function () { setTimeout(refresh, 300); }).catch(fail);
-    }
+  function onVolEnd(e) {
+    var t = e.target; if (t.type !== 'range' || !(t.dataset.vol || t.id === 'fVol')) { return; }
+    volStart(t); clearTimeout(slider.timer); volApply(t);
+    slider.el = null; slider.until = Date.now() + 800;
     t.blur();
+    setTimeout(refresh, 400);
   }
+  function onPointerDown(e) { var t = e.target; if (t && t.type === 'range' && (t.dataset.vol || t.id === 'fVol')) { volStart(t); } }
+  function onPointerUp() { if (slider.el) { slider.until = Date.now() + 800; slider.el = null; } }
 
   // ---- Play to chooser ---------------------------------------------------------------------------
+  // Single: tap one room. Multi: tick rooms (or tap a saved set), then Done.
+  // If music is playing where you are now, it moves to the rooms you pick (Move what's playing).
+  var chooser = null;
+  function getMode() { return local('hr.ptmode') === 'multi' ? 'multi' : 'single'; }
   function openChooser() {
-    var html = '<p>Music you pick will play here.</p><div class="section">Groups</div>';
-    state.groups.forEach(function (g, i) {
-      var key = 'g' + i, m = members(i), live = groupLive(i);
-      html += '<button class="pick" type="button" data-target="' + key + '"' + (m.length ? '' : ' disabled') + '><span class="dot' + (live ? ' on' : '') + '"></span><span class="label"><div>' + esc(g.name) +
-        '</div><div class="sub">' + (m.length ? esc(m.map(nameOf).join(' + ')) : 'No connected rooms') + (live ? ' · playing' : '') + '</div></span><span class="tick">' + (state.target === key ? '✓' : '') + '</span></button>';
-    });
-    html += '<div class="section">Single rooms</div>';
+    var info = targetInfo();
+    chooser = { picked: info.rooms.slice(), move: info.live, from: info.live ? syncSet(info.master) : null, song: info.live ? songOf(info.master) : '', editing: false, naming: false };
+    renderChooser();
+    loadSets().then(function () { if (chooser && !$('sheet').hidden) { renderChooser(); } });
+  }
+  function renderChooser() {
+    if (!chooser) { return; }
+    var multi = getMode() === 'multi', c = chooser, html = '';
+    html += '<div class="pt-top"><button class="modebtn" type="button" data-ptmode="1" aria-label="' + (multi ? 'Multi: pick several rooms. Tap for Single' : 'Single: pick one room. Tap for Multi') + '">' +
+      '<b>' + (multi ? 'Multi' : 'Single') + '</b><small>' + (multi ? 'Pick several rooms' : 'Pick one room') + ' · tap to switch</small></button></div>';
+    if (c.from) {
+      html += '<label class="check movecheck"><input type="checkbox" id="ptMove"' + (c.move ? ' checked' : '') + '> <span>Move what\'s playing<small>“' + esc(c.song) + '” in ' + esc(listNames(c.from)) + '</small></span></label>';
+    }
+    if (multi) {
+      html += '<div class="section">Saved rooms</div><div class="sets">';
+      state.sets.forEach(function (s, i) {
+        var m = (s.rooms || []).filter(connected), on = m.length > 0 && sameMembers(m, c.picked);
+        html += '<button class="setchip' + (on ? ' on' : '') + (c.editing ? ' editing' : '') + '" type="button" data-' + (c.editing ? 'delset' : 'set') + '="' + i + '"' + (m.length ? '' : (c.editing ? '' : ' disabled')) + '>' +
+          esc(s.name) + '<small>' + (m.length ? m.length + ' rooms' : 'not connected') + '</small>' + (c.editing ? '<span class="x" aria-label="Delete">✕</span>' : '') + '</button>';
+      });
+      html += '<button class="setchip" type="button" data-allrooms="1">All rooms<small>' + state.players.length + ' rooms</small></button></div>';
+      if (c.naming) {
+        html += '<form class="savebox" id="ptSaveForm"><input type="text" id="ptSaveName" maxlength="24" placeholder="Name, e.g. Downstairs" aria-label="Name for these rooms" enterkeyhint="done"><button class="btn primary" type="submit">Save</button></form>';
+      } else {
+        html += '<div class="setlinks">' + (c.picked.length > 1 && !setFor(c.picked) ? '<button class="link" type="button" data-saveset="1">Save these rooms…</button>' : '') +
+          (state.sets.length ? '<button class="link" type="button" data-editsets="1">' + (c.editing ? 'Done editing' : 'Edit saved') + '</button>' : '') + '</div>';
+      }
+    }
+    html += '<div class="section">Rooms</div>';
     state.players.forEach(function (p) {
-      var key = 'p:' + p.id, set = syncSet(p.id), on = (state.status[p.id] || {}).mode === 'play';
-      html += '<button class="pick" type="button" data-target="' + esc(key) + '"><span class="dot' + (on ? ' on' : '') + '"></span><span class="label"><div>' + esc(p.name) + '</div><div class="sub">' +
-        (set.length > 1 ? 'Now playing with ' + esc(set.filter(function (x) { return x !== p.id; }).map(nameOf).join(' + ')) : (on ? 'Playing on its own' : 'On its own')) + '</div></span><span class="tick">' + (state.target === key ? '✓' : '') + '</span></button>';
+      var set = syncSet(p.id), music = hasMusic(set[0]), on = (state.status[set[0]] || {}).mode === 'play', picked = c.picked.indexOf(p.id) >= 0;
+      var sub = music ? (on ? 'Playing ' : 'Paused: ') + '“' + songOf(set[0]) + '”' + (set.length > 1 ? ' with ' + listNames(set.filter(function (x) { return x !== p.id; })) : '') : 'Nothing playing';
+      html += '<button class="pick' + (multi ? ' multi' : '') + (picked ? ' picked' : '') + '" type="button" data-room="' + esc(p.id) + '" aria-pressed="' + picked + '"><span class="dot' + (on ? ' on' : '') + '"></span><span class="label"><div>' + esc(p.name) + '</div><div class="sub">' + esc(sub) + '</div></span>' +
+        '<span class="tick">' + (multi ? '<span class="box">' + (picked ? '✓' : '') + '</span>' : (picked ? '✓' : '')) + '</span></button>';
     });
+    if (!state.players.length) { html += '<p class="empty">No rooms are connected.</p>'; }
+    if (multi) {
+      html += '<div class="pt-foot"><button class="btn primary" type="button" data-ptdone="1"' + (c.picked.length ? '' : ' disabled') + '>' +
+        (c.picked.length ? 'Done · ' + c.picked.length + (c.picked.length === 1 ? ' room' : ' rooms') : 'Pick rooms') + '</button></div>';
+    }
+    var keepScroll = $('sheet').hidden ? 0 : $('sheet').querySelector('.panel').scrollTop;
     openSheet('Play to', html);
+    $('sheet').querySelector('.panel').scrollTop = keepScroll;
+    var form = $('ptSaveForm');
+    if (form) { $('ptSaveName').focus(); }
+  }
+  function onChooserClick(e) {
+    if (!chooser) { return false; }
+    var b = e.target.closest('button, input'); if (!b) { return false; }
+    var d = b.dataset, c = chooser;
+    if (b.id === 'ptMove') { c.move = b.checked; return true; }
+    if (d.ptmode) { local('hr.ptmode', getMode() === 'multi' ? 'single' : 'multi'); c.editing = false; c.naming = false; renderChooser(); return true; }
+    if (d.room) {
+      if (getMode() === 'single') { applyChoice([d.room]); return true; }
+      var i = c.picked.indexOf(d.room);
+      if (i >= 0) { c.picked.splice(i, 1); } else { c.picked.push(d.room); }
+      c.naming = false; renderChooser(); return true;
+    }
+    if (d.set !== undefined) { c.picked = (state.sets[Number(d.set)].rooms || []).filter(connected); renderChooser(); return true; }
+    if (d.allrooms) { c.picked = state.players.map(function (p) { return p.id; }); renderChooser(); return true; }
+    if (d.editsets) { c.editing = !c.editing; renderChooser(); return true; }
+    if (d.delset !== undefined) {
+      var s = state.sets[Number(d.delset)];
+      state.sets.splice(Number(d.delset), 1); saveSets(); toast('Removed ' + s.name);
+      if (!state.sets.length) { c.editing = false; }
+      renderChooser(); return true;
+    }
+    if (d.saveset) { c.naming = true; renderChooser(); return true; }
+    if (d.ptdone) { if (c.picked.length) { applyChoice(c.picked); } return true; }
+    return false;
+  }
+  function onChooserSubmit(e) {
+    if (!chooser || e.target.id !== 'ptSaveForm') { return; }
+    e.preventDefault();
+    var name = $('ptSaveName').value.trim(); if (!name) { return; }
+    var rooms = chooser.picked.slice();
+    state.sets = state.sets.filter(function (s) { return s.name.toLowerCase() !== name.toLowerCase(); });
+    state.sets.push({ name: name, rooms: rooms });
+    chooser.naming = false;
+    saveSets().then(function () { toast('Saved ' + name + ': ' + listNames(rooms)); });
+    renderChooser();
+  }
+  function applyChoice(rooms) {
+    var c = chooser; chooser = null; closeSheet();
+    if (c && c.move && c.from && !sameMembers(c.from, rooms)) {
+      return moveMusic(c.from, rooms).then(function (ok) {
+        if (!ok) { return; }
+        setTarget(rooms, true); render();
+        toast('Moved to ' + (setFor(rooms) ? setFor(rooms).name : listNames(rooms)));
+        setTimeout(refresh, 600);
+      }).catch(fail);
+    }
+    setTarget(rooms, !!(c && c.move && c.from)); render();
   }
   function renderPlayTo() {
-    var info = targetInfo(state.target);
+    var info = targetInfo();
     $('ptWhere').textContent = info.name;
-    $('ptRooms').textContent = roomsText(info);
+    $('ptRooms').textContent = !info.rooms.length ? 'Tap to pick rooms' : (info.rooms.length === 1 ? 'Single room' : listNames(info.rooms));
+  }
+
+  // ---- Rooms shown (hide players you never use, such as TVs) ------------------------------------------
+  function openRoomsShown() {
+    var html = '<p>Untick rooms to hide them from the remote on every phone. Hidden rooms still work; they just aren\'t listed. To get rid of a speaker for good, switch it off in the LMS plugin that adds it (for example UPnP/DLNA Bridge).</p>';
+    state.allPlayers.forEach(function (p) {
+      html += '<label class="check"><input type="checkbox" value="' + esc(p.id) + '" id="rs-' + esc(p.id) + '"' + (state.hidden.indexOf(p.id) < 0 ? ' checked' : '') + '> ' + esc(p.name) + '</label>';
+    });
+    html += '<div class="actions"><button class="btn primary" type="button" id="rsDone">Save</button></div>';
+    openSheet('Rooms shown', html);
+    $('rsDone').onclick = function () {
+      var shownNow = {};
+      Array.prototype.forEach.call($('sheetBody').querySelectorAll('input[type=checkbox]'), function (c) { shownNow[c.value] = c.checked; });
+      // keep rooms hidden earlier that aren't connected right now
+      state.hidden = state.hidden.filter(function (id) { return shownNow[id] === undefined; })
+        .concat(Object.keys(shownNow).filter(function (id) { return !shownNow[id]; }));
+      closeSheet();
+      rpc('', ['pref', HIDDEN_ROOMS_PREF, JSON.stringify(state.hidden)]).then(function () {
+        toast(state.hidden.length ? state.hidden.length + (state.hidden.length === 1 ? ' room hidden' : ' rooms hidden') : 'All rooms shown');
+        refresh();
+      }).catch(fail);
+    };
   }
 
   // ---- Now-playing bar and full player -------------------------------------------------------------
   function npStatus() {
-    var info = targetInfo(state.target);
+    var info = targetInfo();
     if (!info.rooms.length || !info.live) { return { info: info, st: null }; }
     return { info: info, st: state.status[info.master] || null };
   }
@@ -393,6 +504,7 @@
     var n = npStatus(), st = n.st, song = st && st.playlist_loop && st.playlist_loop[0];
     var has = !!(song && (song.title || st.current_title));
     var title = has ? (song.title || st.current_title) : '';
+    if (has && state.target) { state.target.title = title; }
     $('npWhere').textContent = (has ? 'Playing in ' : 'Play to ') + n.info.name;
     $('npWhere').className = 'where' + (has && st.mode === 'play' ? '' : ' off');
     $('npSong').textContent = has ? title + (song.artist ? ' · ' + song.artist : '') : 'Nothing playing here. Pick some music.';
@@ -429,10 +541,9 @@
     $('fRepeat').classList.toggle('on', rp > 0); $('fRepeat').setAttribute('aria-pressed', rp > 0);
     $('fRepeat').setAttribute('aria-label', rp === 1 ? 'Repeat this song' : (rp === 2 ? 'Repeat all' : 'Repeat off'));
     var one = $('fRepeat').querySelector('.one'); if (rp === 1 && !one) { $('fRepeat').insertAdjacentHTML('beforeend', '<span class="one">1</span>'); } if (rp !== 1 && one) { one.remove(); }
-    if (document.activeElement !== $('fVol')) {
-      var vols = n.info.rooms.map(function (id) { return Math.abs(Number((state.status[id] || {})['mixer volume'] || 0)); });
+    if (slider.el !== $('fVol') && !isDragging()) {
+      var vols = n.info.rooms.map(shownVol);
       $('fVol').value = Math.round(vols.reduce(function (a, b) { return a + b; }, 0) / (vols.length || 1));
-      $('fVol').dataset.start = $('fVol').value;
     }
     $('fRooms').innerHTML = n.info.rooms.map(function (id) { return '<span>' + esc(nameOf(id)) + '</span>'; }).join('');
     $('fNextList').innerHTML = state.full.queue.length ? '<li class="h">Up next</li>' + state.full.queue.map(function (q) {
@@ -466,7 +577,15 @@
       });
     });
   }
-  function allArtists() { return cached('artists', function () { return rpc('', ['artists', 0, BIG, 'tags:s']).then(function (r) { return r.artists_loop || []; }); }); }
+  // Bands only: LMS roles 1 (ARTIST) and 5 (ALBUMARTIST). Leaves out track artists (guests on one song), composers,
+  // conductors and bands credited per track. "Show everyone" asks LMS for its normal list.
+  function bandsOnly() { return local('hr.allartists') !== '1'; }
+  function allArtists() {
+    var all = !bandsOnly();
+    return cached(all ? 'artistsAll' : 'artists', function () {
+      return rpc('', ['artists', 0, BIG, 'tags:s'].concat(all ? [] : ['role_id:1,5'])).then(function (r) { return r.artists_loop || []; });
+    });
+  }
   function recentList() { try { return JSON.parse(local('hr.recent') || '[]'); } catch (e) { return []; } }
   function addRecent(t) {
     t = String(t || '').trim(); if (t.length < 2) { return; }
@@ -610,7 +729,8 @@
 
     if (top.type === 'artists') {
       return allArtists().then(function (list) {
-        var html = '<div class="ptitle">Artists</div><p class="psub">' + list.length + ' artists</p><ul class="list">', last = null, letters = [];
+        var html = '<div class="ptitle">Artists</div><p class="psub">' + list.length + (bandsOnly() ? ' bands and artists (album artists). ' : ' names, including guests and composers. ') +
+          '<button class="link" type="button" data-artistsall="1">' + (bandsOnly() ? 'Show everyone' : 'Bands only') + '</button></p><ul class="list">', last = null, letters = [];
         list.forEach(function (a) {
           var L = letterOf(a.textkey || a.artist);
           if (L !== last) { html += '<li class="letterhead" data-anchor="' + L + '">' + L + '</li>'; letters.push(L); last = L; }
@@ -705,6 +825,7 @@
     var b = e.target.closest('button'); if (!b) { return; }
     var d = b.dataset, q = $('q').value.trim(), top = state.mstack[state.mstack.length - 1];
     if (d.open) { return mpush({ type: d.open }); }
+    if (d.artistsall) { local('hr.allartists', bandsOnly() ? '1' : '0'); renderMusic(); window.scrollTo(0, 0); return; }
     if (d.back) { return mback(); }
     if (d.recent) { $('q').value = d.recent; return runSearch(); }
     if (d.album) { if (q.length >= 2) { addRecent(q); } return mpush({ type: 'album', id: d.album, name: d.name }); }
@@ -735,7 +856,7 @@
 
   // ---- Spotify (through the Spotty plugin), music only ------------------------------------------------
   function currentSearch() { var last = state.spotifyPath[state.spotifyPath.length - 1]; return last && last.search ? last.search : null; }
-  function spotifyPlayer() { var info = targetInfo(state.target); return info.master || (state.players[0] && state.players[0].id); }
+  function spotifyPlayer() { var info = targetInfo(); return info.master || (state.players[0] && state.players[0].id); }
   function showSpotify(itemId, search) {
     var extra = [];
     if (itemId) { extra.push('item_id:' + itemId); }
@@ -853,12 +974,11 @@
 
   // ---- Sheet ------------------------------------------------------------------------------------------
   function openSheet(title, html) { $('sheetTitle').textContent = title; $('sheetBody').innerHTML = html; $('sheet').hidden = false; }
-  function closeSheet() { $('sheet').hidden = true; $('sheetBody').innerHTML = ''; }
+  function closeSheet() { $('sheet').hidden = true; $('sheetBody').innerHTML = ''; chooser = null; }
   function onSheetClick(e) {
     var sc = e.target.closest('button[data-pickscheme]');
     if (sc) { applyScheme(sc.dataset.pickscheme); openColors(); return; }
-    var t = e.target.closest('button[data-target]');
-    if (t) { setTarget(t.dataset.target); closeSheet(); render(); toast('Music will play in ' + targetInfo(state.target).name); }
+    onChooserClick(e);
   }
 
   // ---- Tabs, refresh, start ------------------------------------------------------------------------------
@@ -870,16 +990,14 @@
   function render() {
     var music = state.tab === 'music' || state.tab === 'spotify';
     $('view-rooms').hidden = state.tab !== 'rooms';
-    $('view-groups').hidden = state.tab !== 'groups';
     $('view-music').hidden = !music;
     $('musicArea').hidden = state.tab !== 'music';
     $('spotifyArea').hidden = state.tab !== 'spotify';
-    $('title').textContent = { rooms: 'Rooms', groups: 'Groups', music: 'My Music', spotify: 'Spotify' }[state.tab];
+    $('title').textContent = { rooms: 'Rooms', music: 'My Music', spotify: 'Spotify' }[state.tab];
     Array.prototype.forEach.call(document.querySelectorAll('.tabs [data-tab]'), function (b) { b.classList.toggle('active', b.dataset.tab === state.tab); });
     if (state.tab !== 'music') { setLetters(null); }
     renderPlayTo();
     if (state.tab === 'rooms') { renderRooms(); }
-    if (state.tab === 'groups') { renderGroups(); }
     if (state.tab === 'music') { renderMusic(); }
     renderNp();
     renderFull();
@@ -888,28 +1006,26 @@
   function renderLive() {
     renderPlayTo();
     if (state.tab === 'rooms') { renderRooms(); }
-    if (state.tab === 'groups') { renderGroups(); }
     renderNp();
     if (state.full.open) { syncPos(); renderFull(); }
   }
 
   function refresh() {
     return rpc('', ['serverstatus', 0, 99]).then(function (ss) {
-      state.players = (ss.players_loop || []).filter(function (p) { return Number(p.connected) === 1; })
+      state.allPlayers = (ss.players_loop || []).filter(function (p) { return Number(p.connected) === 1; })
         .map(function (p) { return { id: p.playerid, name: p.name }; })
         .sort(function (a, b) { return a.name.localeCompare(b.name); });
-      return Promise.all(state.players.map(function (p) {
+      state.players = state.allPlayers.filter(function (p) { return state.hidden.indexOf(p.id) < 0; });
+      // saved sets and hidden rooms can be changed on the other phone: pick them up every so often
+      var extra = Date.now() - state.setsAt > SETS_RELOAD_MS ? (state.setsAt = Date.now(), [loadSets(), loadHidden()]) : [];
+      return Promise.all(extra.concat(state.players.map(function (p) {
         return Promise.all([rpc(p.id, ['status', '-', 1, 'tags:al']), rpc(p.id, ['mixer', 'muting', '?'])]).then(function (r) {
           state.status[p.id] = r[0]; state.muted[p.id] = Number(r[1]._muting || 0) === 1;
         });
-      }));
+      })));
     }).then(function () {
-      if (!state.groups) { return; }
-      var t = state.target, ok = t && (t.charAt(0) === 'g' ? true : connected(t.slice(2)));
-      if (!ok) {
-        var playingRoom = state.players.filter(function (p) { return (state.status[p.id] || {}).mode === 'play'; })[0] || state.players[0];
-        if (playingRoom) { setTarget(roomContext(playingRoom.id).key); }
-      }
+      if (!state.sets) { return; }
+      reconcileTarget();
       renderLive();
       enforceKeep(false);
     }).catch(fail);
@@ -918,11 +1034,17 @@
   function start() {
     applyScheme(getScheme());
     fillIcons();
-    state.target = local('hr.target');
+    loadTarget();
 
     $('roomList').addEventListener('click', onRoomsClick);
-    $('groups').addEventListener('click', onGroupsClick);
-    ['roomList', 'groups'].forEach(function (id) { $(id).addEventListener('input', onVolInput); $(id).addEventListener('change', onVolChange); });
+    document.addEventListener('input', onVolInput);
+    document.addEventListener('change', onVolEnd);
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('pointerup', onPointerUp, true);
+    document.addEventListener('pointercancel', onPointerUp, true);
+    $('roomsShownBtn').addEventListener('click', openRoomsShown);
+    $('sheetBody').addEventListener('submit', onChooserSubmit);
+    $('fPlaceBtn').addEventListener('click', openChooser);
     $('stopAll').addEventListener('click', onStopAll);
     $('playtoBtn').addEventListener('click', openChooser);
     $('mHome').addEventListener('click', onMusicClick);
@@ -954,18 +1076,10 @@
     $('fRepeat').addEventListener('click', function () { cmdTarget(['playlist', 'repeat'], function () { toast('Repeat changed'); }); });
     $('fProg').addEventListener('input', function () { state.full.dragging = true; state.full.pos = Number(this.value); $('fPos').textContent = mmss(this.value); });
     $('fProg').addEventListener('change', function () { var v = Number(this.value); state.full.dragging = false; state.full.pos = v; cmdTarget(['time', v]); this.blur(); });
-    $('fVol').addEventListener('change', function () {
-      var n = npStatus(), delta = Number(this.value) - Number(this.dataset.start || this.value);
-      Promise.all(n.info.rooms.map(function (id) {
-        var v = Math.max(0, Math.min(100, Math.abs(Number((state.status[id] || {})['mixer volume'] || 0)) + delta));
-        return rpc(id, ['mixer', 'volume', String(Math.round(v))]);
-      })).then(function () { setTimeout(refresh, 300); }).catch(fail);
-      this.dataset.start = this.value; this.blur();
-    });
     $('fNextList').addEventListener('click', function (e) { var b = e.target.closest('[data-jump]'); if (b) { cmdTarget(['playlist', 'index', Number(b.dataset.jump)]); } });
 
-    Promise.all([refresh(), loadGroups()]).then(function () { return refresh(); }).then(function () {
-      if (!state.target && state.players[0]) { setTarget(roomContext(state.players[0].id).key); }
+    state.setsAt = Date.now();
+    Promise.all([loadHidden(), loadSets()]).then(function () { return refresh(); }).then(function () {
       render();
       return loadKeep();
     }).then(function () { return enforceKeep(true); });
