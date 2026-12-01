@@ -3,6 +3,9 @@
     Green  = running and answering (tooltip shows how many rooms are connected)
     Amber  = the service is on but the web page isn't answering (normal for a minute after a restart)
     Red    = stopped
+  Pop-ups (with Windows' notification sound) only come for things you didn't do yourself: LMS stopped or
+  crashed, LMS not answering, LMS running again after that, updates waiting. Your own Start, Stop and Restart
+  only change the dot.
   Click the icon for: Open Lyrion, Open phone remote, Restart / Start / Stop LMS, Recent problems,
   Restart automatically if LMS crashes, Start this monitor when Windows starts.
 
@@ -119,7 +122,7 @@ function Invoke-Elevated([string]$command) {
     Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded" | Out-Null
     return $true
   } catch {
-    Notify 'LMS Monitor' 'Nothing was changed (Windows permission was not given).' 'Warning'
+    # you said No to Windows' permission question: nothing to tell you
     return $false
   }
 }
@@ -166,7 +169,6 @@ function Restart-Lms {
   if (-not $script:svcName) { Notify 'LMS Monitor' 'The Lyrion Music Server service was not found.' 'Error'; return }
   $cmd = (Get-StopCommand $script:svcName 'Restart') + "`nStart-Service -Name '$($script:svcName)' -ErrorAction SilentlyContinue`nNote 'LMS started'"
   if (Invoke-Elevated $cmd) {
-    Notify 'Restarting LMS' 'The icon turns amber, then green in about a minute.'
     $script:userAction = $true; $script:stoppedByUser = $false; Set-State 'amber' $null; Start-Check -Force
   }
 }
@@ -180,7 +182,6 @@ function Stop-Lms {
   if ($ok -ne 'Yes') { return }
   if (Invoke-Elevated (Get-StopCommand $script:svcName 'Stop')) {
     $script:userAction = $true; $script:stoppedByUser = $true
-    Notify 'Stopping LMS' 'It can take up to 2 minutes. The dot turns grey when LMS is stopped.'
     Start-Check -Force
   }
 }
@@ -197,9 +198,7 @@ function Set-AutoRestart([bool]$on) {
   if ($on) { $scArgs = "failure $n reset= 86400 actions= restart/60000/restart/60000/restart/60000" }
   else { $scArgs = 'failure ' + $n + ' reset= 0 actions= ""' }
   $cmd = "Start-Process -FilePath sc.exe -ArgumentList '" + $scArgs.Replace("'", "''") + "' -Wait -WindowStyle Hidden"
-  if (Invoke-Elevated $cmd) {
-    Notify 'LMS Monitor' ($(if ($on) { 'LMS will restart by itself 1 minute after a crash.' } else { 'Automatic restart after a crash is off.' }))
-  }
+  [void](Invoke-Elevated $cmd)   # the tick in the menu shows the result next time it opens
 }
 
 # ---- Start with Windows (a shortcut in this user's Startup folder) -------------------------------
@@ -335,7 +334,8 @@ function Set-State([string]$new, $info) {
 
   if ($null -ne $old -and $old -ne $new) {
     if ($new -eq 'red' -and -not $script:userAction) { Notify 'LMS stopped' 'Lyrion Music Server is not running. Click here to start it.' 'Error' }
-    if ($new -eq 'green' -and $old -ne 'green') { Notify 'LMS is running' ('Ready, ' + $info.Players + ' rooms connected.') }
+    # LMS came back by itself (after a crash or a hang): say so. After your own Start or Restart the green dot is enough.
+    if ($new -eq 'green' -and $old -ne 'green' -and -not $script:userAction) { Notify 'LMS is running again' ('Ready, ' + $info.Players + ' rooms connected.') }
   }
   if ($new -eq 'green' -or $new -eq 'red') { $script:userAction = $false }
   if ($new -eq 'amber' -and $script:amberSince -and -not $script:hungWarned -and ((Get-Date) - $script:amberSince).TotalSeconds -gt $HungAfterSec) {

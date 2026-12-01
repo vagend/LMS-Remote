@@ -9,6 +9,8 @@ A tray icon (bottom right, by the clock) that shows whether Lyrion Music Server 
 | Red | LMS is stopped. You get a pop-up; click it to start LMS. |
 | Grey | You stopped LMS with the monitor. No pop-up; choose **Start LMS** when you want it back. |
 
+Pop-ups (and Windows' notification sound) only come for things you didn't do yourself: LMS stopped or crashed, LMS not answering, LMS running again after that, and updates waiting. When you choose Start, Stop or Restart, only the dot changes. To keep the pop-ups but silence them: **Settings → System → Notifications & actions → Windows PowerShell →** turn off **Play a sound when a notification arrives**.
+
 Click the dot for the menu:
 
 - **Open Lyrion**: the LMS web page (settings, Material Skin).
