@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.6.2).
+/* Home Music remote for Lyrion Music Server (version 2.6.3).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -828,10 +828,27 @@
   // Bands only: LMS roles 1 (ARTIST) and 5 (ALBUMARTIST). Leaves out track artists (guests on one song), composers,
   // conductors and bands credited per track. "Show everyone" asks LMS for its normal list.
   function bandsOnly() { return local('hr.allartists') !== '1'; }
+  // Artists with music on stora: the artists of every album that isn't from Spotify. Spotty adds the artists you
+  // follow on Spotify to LMS's library, and they'd show here with nothing behind them. If LMS doesn't return
+  // artist ids, nothing is filtered (better a few extra names than an empty list).
+  function localArtistIds() {
+    return cached('localArtists', function () {
+      return rpc('', ['albums', 0, BIG, 'tags:ESS']).then(function (r) {
+        var ids = {}, n = 0;
+        (r.albums_loop || []).forEach(function (a) {
+          if (isSpotify(a.extid)) { return; }
+          String(a.artist_ids || a.artist_id || '').split(',').forEach(function (id) { if (id && !ids[id]) { ids[id] = true; n++; } });
+        });
+        return n ? ids : null;
+      }).catch(function () { return null; });
+    });
+  }
+  function onStora(list, ids) { return ids ? list.filter(function (a) { return ids[String(a.id)]; }) : list; }
   function allArtists() {
     var all = !bandsOnly();
     return cached(all ? 'artistsAll' : 'artists', function () {
-      return rpc('', ['artists', 0, BIG, 'tags:s'].concat(all ? [] : ['role_id:1,5'])).then(function (r) { return r.artists_loop || []; });
+      return Promise.all([rpc('', ['artists', 0, BIG, 'tags:s'].concat(all ? [] : ['role_id:1,5'])), localArtistIds()])
+        .then(function (r) { return onStora(r[0].artists_loop || [], r[1]); });
     });
   }
   function recentList() { try { return JSON.parse(local('hr.recent') || '[]'); } catch (e) { return []; } }
@@ -980,12 +997,13 @@
     if (q.length < 2) { return; }
     $('mResults').innerHTML = '<p class="empty">Searching…</p>';
     Promise.all([
-      rpc('', ['artists', 0, 8, 'search:' + q]),
+      rpc('', ['artists', 0, 40, 'search:' + q]),
       rpc('', ['albums', 0, 8, 'search:' + q, 'tags:lajE']),
-      rpc('', ['titles', 0, 30, 'search:' + q, 'tags:alu', 'sort:title'])
+      rpc('', ['titles', 0, 30, 'search:' + q, 'tags:alu', 'sort:title']),
+      localArtistIds()
     ]).then(function (r) {
       if (my !== searchSeq) { return; }
-      var ar = r[0].artists_loop || [];
+      var ar = onStora(r[0].artists_loop || [], r[3]).slice(0, 8);
       var al = (r[1].albums_loop || []).filter(function (a) { return !isSpotify(a.extid); });
       var so = (r[2].titles_loop || []).filter(function (t) { return !isSpotify(t.url); });
       state.searchSongs = so.map(function (t) { return t.id; });
