@@ -22,7 +22,7 @@
             creator="Home"
         >
             <title lang="EN">Home Music Remote</title>
-            <desc lang="EN">Phone remote: rooms, Play to (Single or Multi, saved room sets, move what's playing), music search and browsing, playlists, Spotify, full player, queue, lyrics, TV screen, color schemes. Phone: http://(your LMS):9000/remote  TV: http://(your LMS):9000/tv</desc>
+            <desc lang="EN">Phone remote: rooms, Play to (Single or Multi, saved room sets, move what's playing), music search and browsing, playlists, Spotify, full player, queue, lyrics, TV screen, color schemes. Phone: http://(your LMS):9000/plugins/HomeRemote/html/index.html  TV: http://(your LMS):9000/plugins/HomeRemote/html/tv.html</desc>
             <link>https://github.com/vagend/LMS-Remote</link>
         </plugin>
     </plugins>

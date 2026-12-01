@@ -24,7 +24,11 @@ $Port = 9000
 $CheckEverySec = 10
 $HungAfterSec = 180
 $WebUrl = "http://localhost:$Port/"
+# Long addresses only: the remote has no server-side code (no /remote or /tv short addresses) since 2.6.2
 $RemoteUrl = "http://localhost:$Port/plugins/HomeRemote/html/index.html"
+$LanHost = '192.168.0.78'   # stora's reserved IP, for addresses phones and TVs use
+$PhoneUrl = "http://${LanHost}:$Port/plugins/HomeRemote/html/index.html"
+$TvUrl = "http://${LanHost}:$Port/plugins/HomeRemote/html/tv.html"
 # the normal LMS settings screen, opened on its Manage Plugins tab (the bare plugins page has no folding sections)
 $PluginsUrl = "http://localhost:$Port/Default/settings/index.html?activePage=SETUP_PLUGINS"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -250,13 +254,42 @@ function Show-Problems {
   [void]$form.ShowDialog()
 }
 
+# ---- Share addresses: a small window with Copy buttons (no web page needed) -------------------------
+function Show-Share {
+  $ver = '?'
+  try {
+    $ver = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri ("http://localhost:$Port/plugins/HomeRemote/html/version.txt?check=" + [Environment]::TickCount)).Content.Trim()
+  } catch { }
+  $form = New-Object System.Windows.Forms.Form
+  $form.Text = "Share addresses (remote version $ver)"
+  $form.Width = 720; $form.Height = 260; $form.StartPosition = 'CenterScreen'
+  $form.FormBorderStyle = 'FixedDialog'; $form.MaximizeBox = $false; $form.MinimizeBox = $false
+  $rows = @(
+    @('Phone remote (open in Safari, then Share > Add to Home Screen)', $PhoneUrl),
+    @('TV screen (open in BrowseHere on the TV; add ?room=Kitchen to fix a room)', $TvUrl)
+  )
+  $y = 12
+  foreach ($r in $rows) {
+    $lbl = New-Object System.Windows.Forms.Label; $lbl.Text = $r[0]; $lbl.Left = 12; $lbl.Top = $y; $lbl.Width = 680
+    $box = New-Object System.Windows.Forms.TextBox; $box.Text = $r[1]; $box.ReadOnly = $true
+    $box.Left = 12; $box.Top = $y + 22; $box.Width = 580; $box.Font = New-Object System.Drawing.Font('Consolas', 10)
+    $btn = New-Object System.Windows.Forms.Button; $btn.Text = 'Copy'; $btn.Left = 600; $btn.Top = $y + 20; $btn.Width = 90
+    $btn.Tag = $r[1]; $btn.Add_Click({ [System.Windows.Forms.Clipboard]::SetText([string]$this.Tag); $this.Text = 'Copied' })
+    $form.Controls.AddRange(@($lbl, $box, $btn))
+    $y += 70
+  }
+  $close = New-Object System.Windows.Forms.Button; $close.Text = 'Close'; $close.Left = 600; $close.Top = $y + 4; $close.Width = 90
+  $close.Add_Click({ $form.Close() }); $form.Controls.Add($close); $form.CancelButton = $close
+  [void]$form.ShowDialog()
+}
+
 # ---- Menu -----------------------------------------------------------------------------------------
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $miStatus = $menu.Items.Add('Checking...'); $miStatus.Enabled = $false
 [void]$menu.Items.Add('-')
 $miWeb = $menu.Items.Add('Open Lyrion (settings and Material Skin)'); $miWeb.Add_Click({ Start-Process $WebUrl })
 $miRemote = $menu.Items.Add('Open phone remote'); $miRemote.Add_Click({ Start-Process $RemoteUrl })
-$miShare = $menu.Items.Add('Share addresses (with QR codes)...'); $miShare.Add_Click({ Start-Process "http://localhost:$Port/plugins/HomeRemote/html/share.html" })
+$miShare = $menu.Items.Add('Share addresses...'); $miShare.Add_Click({ Show-Share })
 $miUpdates = $menu.Items.Add('Updates (Manage Plugins)...'); $miUpdates.Add_Click({ Start-Process $PluginsUrl })
 [void]$menu.Items.Add('-')
 $miRestart = $menu.Items.Add('Restart LMS'); $miRestart.Add_Click({ Restart-Lms })
