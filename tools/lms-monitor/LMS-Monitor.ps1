@@ -70,6 +70,7 @@ $script:state = $null          # 'green' | 'amber' | 'red'
 $script:amberSince = $null
 $script:hungWarned = $false
 $script:svcName = $null
+$script:stoppedByUser = $false
 $script:info = $null
 
 # ---- Icon -----------------------------------------------------------------------------------------
@@ -94,6 +95,7 @@ $Icons = @{
   green = New-DotIcon ([System.Drawing.Color]::FromArgb(47, 179, 107))
   amber = New-DotIcon ([System.Drawing.Color]::FromArgb(240, 160, 32))
   red   = New-DotIcon ([System.Drawing.Color]::FromArgb(214, 69, 69))
+  grey  = New-DotIcon ([System.Drawing.Color]::FromArgb(128, 134, 145))
 }
 
 $tray = New-Object System.Windows.Forms.NotifyIcon
@@ -121,36 +123,66 @@ function Invoke-Elevated([string]$command) {
     return $false
   }
 }
-# Stop gently, wait up to 45 s, and if LMS is stuck end its process; then start it again.
-function Get-StopCommand([string]$name) {
-@"
-`$s = Get-Service -Name '$name'
-if (`$s.Status -ne 'Stopped') {
-  Stop-Service -Name '$name' -Force -NoWait
-  try { `$s.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(45)) } catch {
-    `$procId = (Get-CimInstance Win32_Service -Filter "Name='$name'").ProcessId
-    if (`$procId) { Stop-Process -Id `$procId -Force }
-    Start-Sleep -Seconds 3
+# Stopping LMS on purpose. On stora, Windows logs every LMS stop as "terminated unexpectedly", so its crash
+# restart would bring LMS back a minute later. So: note Windows' crash-restart setting, switch it off, stop LMS
+# (up to 2 minutes, then end it if it's stuck), and put the setting back exactly as it was. Windows only decides
+# to restart at the moment LMS stops, so putting it back afterwards doesn't restart anything, and real crashes
+# stay covered. What happened is written to C:\ProgramData\LMS-Monitor\last-action.log.
+$StopTemplate = @'
+$name = '__NAME__'
+$logDir = Join-Path $env:ProgramData 'LMS-Monitor'; New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+$log = Join-Path $logDir 'last-action.log'
+function Note($t) { Add-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  ' + $t) }
+Set-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  __ACTION__ LMS')
+$q = & sc.exe qfailure $name | Out-String
+$reset = '86400'; if ($q -match 'RESET_PERIOD[^:]*:\s*(\d+)') { $reset = $Matches[1] }
+$acts = @([regex]::Matches($q, '(RESTART|REBOOT|RUN PROCESS) -- Delay = (\d+)') | ForEach-Object {
+  $kind = switch ($_.Groups[1].Value) { 'RESTART' { 'restart' } 'REBOOT' { 'reboot' } default { 'run' } }
+  $kind + '/' + $_.Groups[2].Value })
+Note ('crash restart before: reset ' + $reset + ', actions ' + ($acts -join '/'))
+if ($acts.Count) { Start-Process -FilePath sc.exe -ArgumentList ('failure ' + $name + ' reset= 0 actions= ""') -Wait -WindowStyle Hidden; Note 'crash restart switched off for the stop' }
+try {
+  $s = Get-Service -Name $name
+  if ($s.Status -ne 'Stopped') {
+    Stop-Service -Name $name -Force -NoWait
+    try { $s.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(120)); Note 'LMS stopped' } catch {
+      $procId = (Get-CimInstance Win32_Service -Filter ("Name='" + $name + "'")).ProcessId
+      if ($procId) { Stop-Process -Id $procId -Force; Note ('LMS did not stop in 2 minutes; ended process ' + $procId) }
+      Start-Sleep -Seconds 3
+    }
+  } else { Note 'LMS was already stopped' }
+} finally {
+  Start-Sleep -Seconds 3
+  if ($acts.Count) {
+    Start-Process -FilePath sc.exe -ArgumentList ('failure ' + $name + ' reset= ' + $reset + ' actions= ' + ($acts -join '/')) -Wait -WindowStyle Hidden
+    Note 'crash restart put back as it was'
   }
 }
-"@
+'@
+function Get-StopCommand([string]$name, [string]$action = 'Stop') {
+  return $StopTemplate.Replace('__NAME__', $name).Replace('__ACTION__', $action)
 }
 function Restart-Lms {
   if (-not $script:svcName) { Notify 'LMS Monitor' 'The Lyrion Music Server service was not found.' 'Error'; return }
-  if (Invoke-Elevated ((Get-StopCommand $script:svcName) + "`nStart-Service -Name '$($script:svcName)'")) {
+  $cmd = (Get-StopCommand $script:svcName 'Restart') + "`nStart-Service -Name '$($script:svcName)' -ErrorAction SilentlyContinue`nNote 'LMS started'"
+  if (Invoke-Elevated $cmd) {
     Notify 'Restarting LMS' 'The icon turns amber, then green in about a minute.'
-    $script:userAction = $true; Set-State 'amber' $null; Start-Check -Force
+    $script:userAction = $true; $script:stoppedByUser = $false; Set-State 'amber' $null; Start-Check -Force
   }
 }
 function Start-Lms {
   if (-not $script:svcName) { return }
-  if (Invoke-Elevated "Start-Service -Name '$($script:svcName)'") { $script:userAction = $true; Start-Check -Force }
+  if (Invoke-Elevated "Start-Service -Name '$($script:svcName)'") { $script:userAction = $true; $script:stoppedByUser = $false; Start-Check -Force }
 }
 function Stop-Lms {
   if (-not $script:svcName) { return }
-  $ok = [System.Windows.Forms.MessageBox]::Show('Stop Lyrion Music Server? Music stops in every room.', 'LMS Monitor', 'YesNo', 'Question')
+  $ok = [System.Windows.Forms.MessageBox]::Show('Stop Lyrion Music Server? Music stops in every room, and LMS stays off until you choose Start LMS (or stora restarts).', 'LMS Monitor', 'YesNo', 'Question')
   if ($ok -ne 'Yes') { return }
-  if (Invoke-Elevated (Get-StopCommand $script:svcName)) { $script:userAction = $true; Start-Check -Force }
+  if (Invoke-Elevated (Get-StopCommand $script:svcName 'Stop')) {
+    $script:userAction = $true; $script:stoppedByUser = $true
+    Notify 'Stopping LMS' 'It can take up to 2 minutes. The dot turns grey when LMS is stopped.'
+    Start-Check -Force
+  }
 }
 
 # Windows' own service recovery: restart LMS 1 minute after it crashes (up to 3 times a day).
@@ -266,11 +298,12 @@ $tray.Add_BalloonTipClicked({
 function Set-State([string]$new, $info) {
   $old = $script:state
   $script:state = $new
-  $tray.Icon = $Icons[$new]
+  $tray.Icon = $(if ($new -eq 'red' -and $script:stoppedByUser) { $Icons.grey } else { $Icons[$new] })
+  if ($new -eq 'green') { $script:stoppedByUser = $false }
   $text = switch ($new) {
     'green' { 'LMS is running' + $(if ($info) { ' · ' + $info.Players + ' rooms' + $(if ($info.Scanning) { ' · scanning music' } else { '' }) + $(if ($info.NewPlugins -or $info.NewVersion) { ' · updates' } else { '' }) } else { '' }) }
-    'amber' { 'LMS is starting or not answering' }
-    'red'   { $(if ($info -and -not $info.Found) { 'LMS service not found' } else { 'LMS is stopped' }) }
+    'amber' { $(if ($script:stoppedByUser) { 'LMS is stopping' } else { 'LMS is starting or not answering' }) }
+    'red'   { $(if ($info -and -not $info.Found) { 'LMS service not found' } elseif ($script:stoppedByUser) { 'LMS is stopped (by you)' } else { 'LMS is stopped' }) }
   }
   $miStatus.Text = $text + '   (checked ' + (Get-Date -Format 'h:mm:ss tt') + ')'
   $tray.Text = ('LMS Monitor: ' + $text).Substring(0, [Math]::Min(63, ('LMS Monitor: ' + $text).Length))
