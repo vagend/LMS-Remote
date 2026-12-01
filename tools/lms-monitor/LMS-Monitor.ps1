@@ -276,7 +276,7 @@ function Show-Share {
   $form.FormBorderStyle = 'FixedDialog'; $form.MaximizeBox = $false; $form.MinimizeBox = $false
   $rows = @(
     @('Phone remote (open in Safari, then Share > Add to Home Screen)', $PhoneUrl),
-    @('TV screen (open in BrowseHere on the TV; add ?room=Kitchen to fix a room)', $TvUrl)
+    @('TV screen (open in BrowseHere on the TV; pick its room on the phone: Rooms > TV screens)', $TvUrl)
   )
   $y = 12
   foreach ($r in $rows) {

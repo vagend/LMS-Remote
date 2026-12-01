@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.6.5).
+/* Home Music remote for Lyrion Music Server (version 2.7.0).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -38,6 +38,7 @@
   var KEEP_PREF = 'plugin.homeremote:keepgoing';
   var HIDDEN_GENRES_PREF = 'plugin.homeremote:hiddengenres';
   var KEEP_CHECK_MS = 30000;
+  var TVS_PREF = 'plugin.homeremote:tvs';
   var SPOTIFY_HIDE = /podcast|episode|audiobook|\bshows?\b|transfer playback|^account$/i;
   var SPOTIFY_RENAME = { 'Albums': 'Your albums', 'Artists': 'Artists you follow', 'Playlists': 'Your playlists',
     'Songs': 'Liked songs', 'Home': 'Spotify home (made for you)', 'Top Tracks': 'Top tracks chart' };
@@ -1463,6 +1464,77 @@
     }).catch(function (e) { $('sheetBody').innerHTML = '<p class="empty">Could not load: ' + esc(e.message) + '</p>'; });
   }
 
+  // ---- TV screens: each TV (tv.html) shows one room; the phone picks the room and what it shows ---------------
+  // House-wide list in LMS pref plugin.homeremote:tvs: [{ id, name, room: player id or '', mode, flash }].
+  // A TV adds itself the first time it opens; every change here re-reads the list first so nothing else is lost.
+  var TV_MODES = [{ id: 'cover', label: 'Cover' }, { id: 'lyrics', label: 'Lyrics' }, { id: 'only', label: 'Lyrics only' }];
+  var tvRemoveArmed = null;
+  function readTvs() { return rpc('', ['pref', TVS_PREF, '?']).then(function (r) { var v = parsePref(r); return Array.isArray(v) ? v.filter(function (t) { return t && t.id; }) : []; }); }
+  // one change at a time: each reads the list after the previous one is written, so quick taps don't undo each other
+  var tvQueue = Promise.resolve();
+  function changeTv(id, fn) {
+    var job = tvQueue.then(function () {
+      return readTvs().then(function (list) {
+        var out = [];
+        list.forEach(function (t) { var n = t.id === id ? fn(t) : t; if (n) { out.push(n); } });
+        return rpc('', ['pref', TVS_PREF, JSON.stringify(out)]).then(function () { return out; });
+      });
+    });
+    tvQueue = job.catch(function () { });
+    return job;
+  }
+  function openTvs() {
+    openSheet('TV screens', '<p class="empty">Loading…</p>');
+    readTvs().then(renderTvs).catch(function (e) { $('sheetBody').innerHTML = '<p class="empty">Could not load: ' + esc(e.message) + '</p>'; });
+  }
+  function renderTvs(list) {
+    if ($('sheet').hidden || $('sheetTitle').textContent !== 'TV screens') { return; }
+    var html = '<p>Each TV shows the music in one room. Pick the room and what it shows here; the TV changes within a second.</p>';
+    if (!list.length) {
+      html += '<p class="empty">No TV screens yet. On a TV, open the TV screen address (Share, at the bottom of Rooms) and it shows up here as TV 1.</p>';
+    }
+    list.forEach(function (t) {
+      var rooms = state.allPlayers.slice();
+      if (t.room && !rooms.some(function (p) { return p.id === t.room; })) { rooms.push({ id: t.room, name: nameOf(t.room) + ' (off right now)' }); }
+      html += '<div class="tvrow" data-tv="' + esc(t.id) + '">' +
+        '<input class="tvname" type="text" maxlength="24" value="' + esc(t.name || 'TV') + '" aria-label="TV name" enterkeyhint="done">' +
+        '<label class="field">Shows<select data-tvroom="1"><option value="">Any room that\'s playing</option>' +
+        rooms.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === t.room ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') +
+        '</select></label>' +
+        '<div class="seg">' + TV_MODES.map(function (m) { return '<button type="button" class="btn' + ((t.mode || 'lyrics') === m.id ? ' on' : '') + '" data-tvmode="' + m.id + '">' + m.label + '</button>'; }).join('') + '</div>' +
+        '<div class="actions"><button class="btn" type="button" data-tvflash="1">Identify</button><button class="btn" type="button" data-tvremove="1">' + (tvRemoveArmed === t.id ? 'Tap again to remove' : 'Remove') + '</button></div>' +
+        '</div>';
+    });
+    if (list.length) { html += '<p class="hint">Identify shows the name big on that TV for a few seconds. Remove is for a TV you no longer use; a TV that is still on adds itself back.</p>'; }
+    $('sheetBody').innerHTML = html;
+    Array.prototype.forEach.call($('sheetBody').querySelectorAll('.tvrow'), function (row) {
+      var id = row.dataset.tv;
+      var save = function (fn, msg) { changeTv(id, fn).then(function (l) { if (msg) { toast(msg); } renderTvs(l); }).catch(fail); };
+      row.querySelector('.tvname').onchange = function () {
+        var v = this.value.trim().slice(0, 24); if (!v) { return; }
+        save(function (t) { t.name = v; return t; }, 'Renamed to ' + v);
+      };
+      row.querySelector('select').onchange = function () {
+        var v = this.value, label = this.options[this.selectedIndex].textContent;
+        save(function (t) { t.room = v; return t; }, row.querySelector('.tvname').value + ' shows ' + (v ? label : 'any room that\'s playing'));
+      };
+      Array.prototype.forEach.call(row.querySelectorAll('[data-tvmode]'), function (b) {
+        b.onclick = function () { var m = b.dataset.tvmode; save(function (t) { t.mode = m; return t; }); };
+      });
+      row.querySelector('[data-tvflash]').onclick = function () {
+        save(function (t) { t.flash = String(Date.now()); return t; }, 'Look for ' + row.querySelector('.tvname').value + ' on the TVs');
+      };
+      row.querySelector('[data-tvremove]').onclick = function () {
+        if (tvRemoveArmed !== id) {
+          tvRemoveArmed = id; this.textContent = 'Tap again to remove';
+          setTimeout(function () { if (tvRemoveArmed === id) { tvRemoveArmed = null; readTvs().then(renderTvs).catch(function () { }); } }, 3000);
+          return;
+        }
+        tvRemoveArmed = null; save(function () { return null; }, 'Removed');
+      };
+    });
+  }
+
   // ---- Share the addresses (with QR codes to scan from another phone) -------------------------------------------
   function openShare() {
     openSheet('Share', '<p class="empty">Loading…</p>');
@@ -1471,7 +1543,7 @@
       var ss = r[0] || {}, ip = ss.ip && ss.ip !== '127.0.0.1' ? ss.ip : location.hostname, port = ss.httpport || location.port || '9000';
       var base = 'http://' + ip + ':' + port;
       var links = [{ name: 'Phone remote', url: base + '/plugins/HomeRemote/html/index.html', note: 'Open in Safari, then Share > Add to Home Screen.' },
-        { name: 'TV screen', url: base + '/plugins/HomeRemote/html/tv.html', note: 'Open in BrowseHere on the TV and bookmark it. Add ?room=Kitchen to always show one room.' }];
+        { name: 'TV screen', url: base + '/plugins/HomeRemote/html/tv.html', note: 'Open in BrowseHere on the TV and bookmark it. Then pick its room here: Rooms > TV screens.' }];
       var html = '';
       links.forEach(function (l, i) {
         var svg = '';
@@ -1594,6 +1666,7 @@
     $('colorsBtn').addEventListener('click', openColors);
     $('settingsBtn').addEventListener('click', openSettings);
     $('shareBtn').addEventListener('click', openShare);
+    $('tvBtn').addEventListener('click', openTvs);
     $('verNote').textContent = 'Home Music remote ' + VERSION;
     $('sheetBody').addEventListener('click', onSheetClick);
     $('sheetClose').addEventListener('click', closeSheet);

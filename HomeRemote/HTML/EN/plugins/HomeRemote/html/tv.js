@@ -1,12 +1,15 @@
 /* Home Music on the TV: now playing for one room (or the group it's in), big enough to read across the room.
  * Same approach as the Recipe Box TV page: plain http (works in BrowseHere on TCL Google TV), type that grows with the
  * screen, a clock when nothing is playing, asks the TV to stay awake, reloads itself after an update.
- * TV remote: Left/Right move between buttons, OK presses. The buttons hide after a few seconds; any key shows them.
- * Which room: the Room button (remembered on this TV), or add ?room=Kitchen to the address.
+ * Display only: no buttons (TV browsers like BrowseHere turn the arrow keys into an on-screen pointer).
+ * The phone remote controls it: Rooms > TV screens sets which room each TV shows and Cover / Lyrics / Lyrics only.
+ * Each TV adds itself to the house-wide list (LMS pref plugin.homeremote:tvs) the first time it opens, as TV 1, TV 2...
+ * Which room: the phone's choice; if none, ?room=<full room name> in the address; else whichever room is playing.
  */
 (function () {
   'use strict';
-  var POLL_MS = 1000, HIDE_MS = 8000;
+  var POLL_MS = 1000, FLASH_MS = 8000;
+  var TVS_PREF = 'plugin.homeremote:tvs';  // [{ id, name, room: player id or '', mode: 'cover'|'lyrics'|'only', flash }]
   var $ = function (id) { return document.getElementById(id); };
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function mmss(t) { t = Math.max(0, Math.round(Number(t) || 0)); return Math.floor(t / 60) + ':' + ('0' + (t % 60)).slice(-2); }
@@ -20,7 +23,9 @@
   }
 
   var MODES = [{ id: 'cover', label: 'Cover' }, { id: 'lyrics', label: 'Lyrics' }, { id: 'only', label: 'Lyrics only' }];
-  var st = { players: [], room: null, master: null, status: null, pos: 0, at: 0, key: '', lyr: null, lyrIdx: -2, mode: local('tv.mode') || 'lyrics', fails: 0, hideTimer: null, picking: false };
+  var st = { players: [], room: null, master: null, status: null, pos: 0, at: 0, key: '', lyr: null, lyrIdx: -2, mode: local('tv.mode') || 'lyrics', fails: 0, me: null, flashSeen: null, registering: false };
+  // this TV's own id, kept in the TV browser so it stays the same TV after a reload
+  var MY_ID = local('tv.id') || (function () { var id = 'tv-' + Math.random().toString(36).slice(2, 10); local('tv.id', id); return id; })();
 
   document.body.innerHTML =
     '<div class="bg" id="bg"></div><div class="shade"></div>' +
@@ -32,30 +37,57 @@
     '  <div class="lyr" id="lyr"><div class="lyr-in" id="lyrIn"></div></div>' +
     '  <div class="mini" id="mini"><b id="miniTitle"></b> <span id="miniArtist"></span></div>' +
     '</main>' +
-    '<nav class="controls" id="controls">' +
-    '  <span class="where" id="where"></span>' +
-    '  <button type="button" id="bPrev" aria-label="Previous song">⏮</button>' +
-    '  <button type="button" id="bPlay" class="big" aria-label="Play or pause">⏯</button>' +
-    '  <button type="button" id="bNext" aria-label="Next song">⏭</button>' +
-    '  <button type="button" id="bVolDn" aria-label="Volume down">−</button><span class="vol" id="vol"></span><button type="button" id="bVolUp" aria-label="Volume up">+</button>' +
-    '  <button type="button" id="bMode" class="txt"></button>' +
-    '  <button type="button" id="bRoom" class="txt">Room</button>' +
-    '</nav>' +
-    '<div class="picker" id="picker" hidden><div class="pk-in"><h2>Show which room on this TV?</h2><div id="pkList"></div></div></div>' +
+    '<div class="where" id="where"></div>' +
+    '<div class="flash" id="flash" hidden></div>' +
     '<div class="status" id="status"></div>';
 
   // ---- Which room this TV follows ----------------------------------------------------------------------
   function urlRoom() { var m = /[?&]room=([^&]+)/.exec(location.search); return m ? decodeURIComponent(m[1].replace(/\+/g, ' ')) : null; }
   function roomId() {
-    var want = urlRoom() || local('tv.room');
+    var want = (st.me && st.me.room) || urlRoom();
     var p = st.players.filter(function (x) { return x.id === want || x.name.toLowerCase() === String(want || '').toLowerCase(); })[0];
     return p ? p.id : null;
   }
   function nameOf(id) { var p = st.players.filter(function (x) { return x.id === id; })[0]; return p ? p.name : ''; }
 
+  // ---- This TV's settings, set from the phone ----------------------------------------------------------------
+  function readTvs() {
+    return rpc('', ['pref', TVS_PREF, '?']).then(function (r) { var v = null; try { v = JSON.parse(r._p2 || 'null'); } catch (e) { v = null; } return Array.isArray(v) ? v : []; });
+  }
+  // first time on this TV: add it to the list as the next free "TV n" (read again just before writing, to keep others' changes)
+  function register() {
+    if (st.registering) { return; }
+    st.registering = true;
+    readTvs().then(function (list) {
+      if (list.some(function (t) { return t && t.id === MY_ID; })) { return; }
+      var n = 1, names = list.map(function (t) { return String(t && t.name).toLowerCase(); });
+      while (names.indexOf('tv ' + n) >= 0) { n++; }
+      // carry over what was picked with the old TV buttons (2.6 and earlier)
+      var mode = local('tv.mode'), room = local('tv.room') || '';
+      list.push({ id: MY_ID, name: 'TV ' + n, room: room, mode: MODES.some(function (m) { return m.id === mode; }) ? mode : 'lyrics' });
+      return rpc('', ['pref', TVS_PREF, JSON.stringify(list)]);
+    }).catch(function () { }).then(function () { st.registering = false; });
+  }
+  function applyMe(list) {
+    var me = list.filter(function (t) { return t && t.id === MY_ID; })[0] || null;
+    if (!me) { register(); }
+    var oldMode = st.mode, oldRoom = st.me ? st.me.room : undefined;
+    st.me = me;
+    if (me && MODES.some(function (m) { return m.id === me.mode; })) { st.mode = me.mode; }
+    if (me && oldRoom !== undefined && me.room !== oldRoom) { st.key = ''; }
+    if (st.mode !== oldMode) { st.lyrIdx = -2; }
+    // Identify from the phone: show this TV's name big for a few seconds (only when the value changes, so no clock is shared)
+    var f = me ? me.flash || null : null;
+    if (st.flashSeen !== null && f && f !== st.flashSeen) {
+      $('flash').innerHTML = esc(me.name) + '<small>This TV</small>'; $('flash').hidden = false;
+      clearTimeout(st.flashTimer); st.flashTimer = setTimeout(function () { $('flash').hidden = true; }, FLASH_MS);
+    }
+    st.flashSeen = f || '';
+  }
+
   // ---- Polling LMS ----------------------------------------------------------------------------------------
   function poll() {
-    rpc('', ['serverstatus', 0, 99]).then(function (ss) {
+    readTvs().then(applyMe, function () { }).then(function () { return rpc('', ['serverstatus', 0, 99]); }).then(function (ss) {
       st.players = (ss.players_loop || []).filter(function (p) { return Number(p.connected) === 1; }).map(function (p) { return { id: p.playerid, name: p.name }; })
         .sort(function (a, b) { return a.name.localeCompare(b.name); });
       st.room = roomId();
@@ -94,14 +126,12 @@
     $('idle').hidden = on; $('np').hidden = !on;
     MODES.forEach(function (m) { document.body.classList.toggle('mode-' + m.id, m.id === st.mode); });
     document.body.classList.toggle('idle-on', !on);
-    $('bMode').textContent = (MODES.filter(function (m) { return m.id === st.mode; })[0] || MODES[0]).label;
-    $('where').textContent = st.shown ? (on ? 'Playing in ' : 'Showing ') + roomLabel() : '';
+    var s = st.status || {};
+    var me = st.me ? esc(st.me.name) : 'This TV';
+    $('where').innerHTML = on ? me + ' · ' + esc(roomLabel()) : '';
     var chosen = roomId();
-    $('idleHow').innerHTML = chosen ? 'Nothing playing in <b>' + esc(nameOf(chosen)) + '</b>. Start music from the phone remote and it shows up here.'
-      : 'Nothing playing. Music started in any room shows up here.<br>Press OK on the TV remote and choose <b>Room</b> to always show one room.';
-    var s = st.status || {}, vol = Math.abs(Number(s['mixer volume'] || 0));
-    $('vol').textContent = Math.round(vol);
-    $('bPlay').textContent = s.mode === 'play' ? '⏸' : '▶';
+    $('idleHow').innerHTML = (chosen ? 'Nothing playing in <b>' + esc(nameOf(chosen)) + '</b>.' : 'Nothing playing. Music started in any room shows up here.') +
+      '<br>This is <b>' + me + '</b>. Choose its room and lyrics on the phone remote: Rooms &gt; TV screens.';
     if (!on) { $('bg').style.backgroundImage = ''; return; }
     var t = song(), key = [t.title, t.artist, t.album].join('|');
     $('title').textContent = t.title || s.current_title || ''; $('artist').textContent = t.artist || ''; $('album').textContent = t.album || '';
@@ -156,59 +186,6 @@
     if (el) { box.scrollTo({ top: el.offsetTop - box.clientHeight / 2 + el.offsetHeight / 2, behavior: jump ? 'auto' : 'smooth' }); }
   }
 
-  // ---- Controls (TV remote: arrows + OK) --------------------------------------------------------------------
-  function master() { return st.master; }
-  function send(cmd) { if (!master()) { return; } rpc(master(), cmd).then(function () { setTimeout(poll, 300); }); }
-  function showControls() {
-    document.body.classList.add('controls-on');
-    clearTimeout(st.hideTimer);
-    st.hideTimer = setTimeout(function () { if (!st.picking) { document.body.classList.remove('controls-on'); } }, HIDE_MS);
-  }
-  function buttons() { return Array.prototype.slice.call(document.querySelectorAll(st.picking ? '#pkList button' : '#controls button')); }
-  function onKey(e) {
-    var wasHidden = !document.body.classList.contains('controls-on') && !st.picking;
-    showControls();
-    var list = buttons(), i = list.indexOf(document.activeElement);
-    if (wasHidden) { if (i < 0 && list.length) { (list[1] || list[0]).focus(); } e.preventDefault(); return; }
-    var k = e.key;
-    if (k === 'MediaPlayPause') { $('bPlay').click(); e.preventDefault(); return; }
-    if (k === 'MediaTrackNext') { $('bNext').click(); e.preventDefault(); return; }
-    if (k === 'MediaTrackPrevious') { $('bPrev').click(); e.preventDefault(); return; }
-    if (k === 'Escape' || k === 'Backspace' || k === 'GoBack') { if (st.picking) { closePicker(); e.preventDefault(); } return; }
-    var next = st.picking ? { ArrowDown: 1, ArrowUp: -1 } : { ArrowRight: 1, ArrowLeft: -1 };
-    if (next[k] !== undefined) {
-      e.preventDefault();
-      if (i < 0) { (list[0] || {}).focus && list[0].focus(); return; }
-      var j = Math.max(0, Math.min(list.length - 1, i + next[k])); list[j].focus();
-    }
-  }
-  function volStep(d) { var v = Math.abs(Number((st.status || {})['mixer volume'] || 0)); send(['mixer', 'volume', String(Math.max(0, Math.min(100, Math.round(v + d))))]); }
-  $('bPrev').onclick = function () { send(nowTime() > 3 ? ['time', 0] : ['playlist', 'index', '-1']); };
-  $('bNext').onclick = function () { send(['playlist', 'index', '+1']); };
-  $('bPlay').onclick = function () { var s = st.status || {}; send(s.mode === 'play' ? ['pause', '1'] : (s.mode === 'pause' ? ['pause', '0'] : ['play'])); };
-  $('bVolDn').onclick = function () { volStep(-5); };
-  $('bVolUp').onclick = function () { volStep(5); };
-  $('bMode').onclick = function () {
-    var i = MODES.map(function (m) { return m.id; }).indexOf(st.mode);
-    st.mode = MODES[(i + 1) % MODES.length].id; local('tv.mode', st.mode); draw(); highlight(true);
-  };
-  $('bRoom').onclick = openPicker;
-  function openPicker() {
-    st.picking = true; $('picker').hidden = false;
-    var cur = roomId();
-    $('pkList').innerHTML = '<button type="button" data-room="">Any room that\'s playing' + (cur ? '' : ' ✓') + '</button>' +
-      st.players.map(function (p) { return '<button type="button" data-room="' + esc(p.id) + '">' + esc(p.name) + (p.id === cur ? ' ✓' : '') + '</button>'; }).join('');
-    var b = $('pkList').querySelector('button'); if (b) { b.focus(); }
-  }
-  function closePicker() { st.picking = false; $('picker').hidden = true; $('bRoom').focus(); showControls(); }
-  $('pkList').onclick = function (e) {
-    var b = e.target.closest('button[data-room]'); if (!b) { return; }
-    local('tv.room', b.dataset.room); st.key = ''; closePicker(); poll();
-  };
-  document.addEventListener('keydown', onKey);
-  document.addEventListener('pointermove', showControls);
-  document.addEventListener('click', showControls);
-
   // ---- Clock, timers, staying awake ------------------------------------------------------------------------
   function tick() { $('clock').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
   function awake() { try { if (navigator.wakeLock && document.visibilityState === 'visible') { navigator.wakeLock.request('screen').catch(function () { }); } } catch (e) { } }
@@ -216,5 +193,4 @@
   poll(); setInterval(poll, POLL_MS);
   setInterval(function () { if (hasMusic()) { drawProgress(); } }, 250);
   awake(); document.addEventListener('visibilitychange', awake);
-  showControls();
 })();

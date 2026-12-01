@@ -36,7 +36,7 @@ h1{font-size:26px;margin:0 0 4px}.lead{color:#5d6878;margin:0 0 20px}
         var ss = (j && j.result) || {}, ip = ss.ip && ss.ip !== '127.0.0.1' ? ss.ip : location.hostname, port = ss.httpport || location.port || '9000';
         var base = 'http://' + ip + ':' + port;
         var links = [{ name: 'Phone remote', url: base + '/plugins/HomeRemote/html/index.html', note: 'On the phone: open in Safari, then Share > Add to Home Screen.' },
-          { name: 'TV screen', url: base + '/plugins/HomeRemote/html/tv.html', note: 'On the TV: open in BrowseHere and bookmark it. Add ?room=Kitchen to always show one room.' }];
+          { name: 'TV screen', url: base + '/plugins/HomeRemote/html/tv.html', note: 'On the TV: open in BrowseHere and bookmark it. Then pick its room on the phone remote: Rooms > TV screens.' }];
         var box = document.getElementById('cards'); box.innerHTML = '';
         links.forEach(function (l) {
           var c = document.createElement('div'); c.className = 'card';

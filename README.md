@@ -28,8 +28,8 @@ A phone remote for Lyrion Music Server (LMS), installed as an LMS add-on.
 A big now-playing screen for a TV: cover, song, progress, and lyrics floating over a blurred cover (or cover only, or lyrics only).
 
 1. On the TCL Google TV, install **BrowseHere** from the Google Play Store (same as for the Recipe Box TV screen).
-2. Open `http://<LMS address>:9000/plugins/HomeRemote/html/tv.html` and bookmark it. To always show one room, add `?room=Kitchen`.
-3. TV remote: press any key to show the buttons; Left/Right to move, OK to press: previous, play/pause, next, volume, **Lyrics/Cover/Lyrics only**, **Room**.
+2. Open `http://<LMS address>:9000/plugins/HomeRemote/html/tv.html` and bookmark it. The first time, the TV adds itself to the remote as **TV 1** (then TV 2, and so on).
+3. The TV has no buttons (BrowseHere turns the TV remote's arrows into a pointer). Control it from the phone remote: **Rooms > TV screens** sets each TV's name, which room it shows (or any room that's playing) and **Cover / Lyrics / Lyrics only**. **Identify** shows a TV's name big on that TV. Music itself is played and paused from the phone as usual. `?room=<full room name>` in the address still works when no room is picked on the phone.
 4. If the TV's screensaver comes on, make its timeout longer in the TV's settings (Settings > System > Ambient mode or Screen saver).
 
 ## Install (once)

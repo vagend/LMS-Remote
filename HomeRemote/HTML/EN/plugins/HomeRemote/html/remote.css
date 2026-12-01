@@ -317,6 +317,15 @@ mark { background: none; color: var(--accent); font-weight: 700; }
 .dlist { background: var(--panel); border-radius: 14px; padding: 2px 6px; }
 .dlist .qmain { cursor: default; }
 
+/* TV screens sheet */
+.tvrow { border-bottom: 1px solid var(--line); padding: 8px 0 16px; margin-bottom: 4px; }
+.tvname { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: 700 17px var(--font); }
+.field { display: block; margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+.field select { display: block; width: 100%; margin-top: 4px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: 16px var(--font); }
+.seg { display: flex; gap: 6px; margin-top: 10px; }
+.seg .btn { flex: 1; padding: 0 6px; }
+.seg .btn.on { background: var(--accent); color: var(--accent-text); font-weight: 700; }
+
 /* Share sheet, version note, error box */
 .footer-links { flex-wrap: wrap; gap: 12px 20px; }
 .vernote { text-align: center; color: var(--muted); font-size: 12px; margin: 4px 0 90px; }
