@@ -261,7 +261,9 @@ function Open-Share {
   $url = "http://localhost:$Port/plugins/HomeRemote/html/share.html"
   $ok = $false
   try { $ok = ((Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri $url).Content.Length -gt 100) } catch { }
-  if ($ok) { Start-Process $url } else { Show-Share }
+  # LMS lets browsers keep html/ files for a week, so ask for a fresh copy every time
+  # (otherwise a browser that saw the empty page before 2.6.4 keeps showing it)
+  if ($ok) { Start-Process ($url + '?t=' + [DateTime]::Now.Ticks) } else { Show-Share }
 }
 function Show-Share {
   $ver = '?'
