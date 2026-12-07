@@ -33,6 +33,7 @@ $TvUrl = "http://${LanHost}:$Port/plugins/HomeRemote/html/tv.html"
 $PluginsUrl = "http://localhost:$Port/Default/settings/index.html?activePage=SETUP_PLUGINS"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Launcher = Join-Path $Here 'LMS-Monitor.vbs'
+$MonitorUpdateUrl = 'https://raw.githubusercontent.com/vagend/LMS-Remote/main/tools/lms-monitor/LMS-Monitor.ps1'
 
 # ---- Finding LMS ----------------------------------------------------------------------------------
 function Find-LmsService {
@@ -321,6 +322,46 @@ function Start-Scan([string[]]$cmd, [string]$what) {
   }
 }
 
+# ---- Update this monitor from GitHub (one click) ------------------------------------------------------
+# Downloads the latest LMS-Monitor.ps1; if it differs from this one and has no syntax errors, keeps the old
+# file as LMS-Monitor.ps1.bak, puts the new one in place, and restarts the monitor. Only the monitor itself
+# is updated: not LMS, not plugins.
+function Update-Monitor {
+  $me = Join-Path $Here 'LMS-Monitor.ps1'
+  $tmp = Join-Path $env:TEMP ('LMS-Monitor.new.' + [guid]::NewGuid().ToString('N') + '.ps1')
+  try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -Uri ($MonitorUpdateUrl + '?t=' + [DateTime]::UtcNow.Ticks) -OutFile $tmp -UseBasicParsing -TimeoutSec 30
+  } catch {
+    [void][System.Windows.Forms.MessageBox]::Show('Could not download the update: ' + $_.Exception.Message, 'LMS Monitor', 'OK', 'Warning'); return
+  }
+  try {
+    if ((Get-FileHash -LiteralPath $tmp).Hash -eq (Get-FileHash -LiteralPath $me).Hash) {
+      [void][System.Windows.Forms.MessageBox]::Show('The monitor is already up to date.', 'LMS Monitor', 'OK', 'Information'); return
+    }
+    $errors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($tmp, [ref]$null, [ref]$errors)
+    if ($errors -and $errors.Count) {
+      [void][System.Windows.Forms.MessageBox]::Show('The downloaded update has an error in it, so it was not installed. Your monitor is unchanged.', 'LMS Monitor', 'OK', 'Warning'); return
+    }
+    $go = [System.Windows.Forms.MessageBox]::Show('A newer LMS Monitor is available. Install it and restart the monitor now?', 'LMS Monitor', 'YesNo', 'Question')
+    if ($go -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    Copy-Item -LiteralPath $me -Destination ($me + '.bak') -Force
+    Copy-Item -LiteralPath $tmp -Destination $me -Force
+    Note 'Monitor updated from GitHub (old version kept as LMS-Monitor.ps1.bak)'
+    # start the new copy a few seconds after this one has closed (only one copy may run at a time)
+    $cmd = "Start-Sleep -Seconds 4; Start-Process -FilePath (Join-Path `$env:WINDIR 'System32\wscript.exe') -ArgumentList '""$Launcher""'"
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))   # avoids Windows stripping the quotes
+    Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -WindowStyle Hidden -EncodedCommand ' + $enc) -WindowStyle Hidden
+    $tray.Visible = $false
+    [System.Windows.Forms.Application]::Exit()
+  } catch {
+    [void][System.Windows.Forms.MessageBox]::Show('The update did not finish: ' + $_.Exception.Message + ' Your old monitor is in LMS-Monitor.ps1.bak if needed.', 'LMS Monitor', 'OK', 'Warning')
+  } finally {
+    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+  }
+}
+
 $miStatus = $menu.Items.Add('Checking...'); $miStatus.Enabled = $false
 [void]$menu.Items.Add('-')
 $miWeb = $menu.Items.Add('Open Lyrion (settings and Material Skin)'); $miWeb.Add_Click({ Start-Process $WebUrl })
@@ -333,6 +374,7 @@ $miScanLists = $miScan.DropDownItems.Add('Playlists only'); $miScanLists.Add_Cli
 [void]$miScan.DropDownItems.Add('-')
 $miScanAll = $miScan.DropDownItems.Add('Clear and rescan everything (slow)...'); $miScanAll.Add_Click({ Start-Scan @('wipecache') 'clear and rescan everything' })
 [void]$menu.Items.Add($miScan)
+$miSelfUpdate = $menu.Items.Add('Update this monitor...'); $miSelfUpdate.Add_Click({ Update-Monitor })
 [void]$menu.Items.Add('-')
 $miRestart = $menu.Items.Add('Restart LMS'); $miRestart.Add_Click({ Restart-Lms })
 $miStart = $menu.Items.Add('Start LMS'); $miStart.Add_Click({ Start-Lms })
