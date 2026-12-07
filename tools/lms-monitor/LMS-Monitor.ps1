@@ -295,12 +295,44 @@ function Show-Share {
 
 # ---- Menu -----------------------------------------------------------------------------------------
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
+# ---- Scan the music library (LMS commands checked in the LMS 9.1 source, Slim/Control/Request.pm) --------
+#   rescan            = look for new and changed music (LMS's normal scan)
+#   rescan playlists  = playlists only
+#   wipecache         = clear the library and scan everything again (slow)
+function Send-Lms([string[]]$cmd) {
+  $json = '{"id":1,"method":"slim.request","params":["",[' + (($cmd | ForEach-Object { '"' + $_ + '"' }) -join ',') + ']]}'
+  Invoke-RestMethod -Uri "http://127.0.0.1:$Port/jsonrpc.js" -Method Post -Body $json -ContentType 'application/json' -TimeoutSec 10 -UseBasicParsing | Out-Null
+}
+function Start-Scan([string[]]$cmd, [string]$what) {
+  if ($script:state -ne 'green') { Notify 'LMS Monitor' 'LMS is not running, so it cannot scan. Start it first.' 'Warning'; return }
+  if ($cmd[0] -eq 'wipecache') {
+    $ok = [System.Windows.Forms.MessageBox]::Show(
+      "This clears LMS's music library and scans all your music again. It can take a while, and your library is incomplete until it finishes. Playlists, rooms and settings are kept.`n`nClear and rescan everything now?",
+      'LMS Monitor', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($ok -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+  }
+  try {
+    Send-Lms $cmd
+    Note ('Scan started: ' + $what)
+    $miStatus.Text = 'Scan started: ' + $what + ' (the status line shows "scanning music" until it finishes)'
+    Start-Check -Force
+  } catch {
+    Notify 'LMS Monitor' ('LMS did not accept the scan: ' + $_.Exception.Message) 'Error'
+  }
+}
+
 $miStatus = $menu.Items.Add('Checking...'); $miStatus.Enabled = $false
 [void]$menu.Items.Add('-')
 $miWeb = $menu.Items.Add('Open Lyrion (settings and Material Skin)'); $miWeb.Add_Click({ Start-Process $WebUrl })
 $miRemote = $menu.Items.Add('Open phone remote'); $miRemote.Add_Click({ Start-Process $RemoteUrl })
 $miShare = $menu.Items.Add('Share addresses (QR codes)...'); $miShare.Add_Click({ Open-Share })
 $miUpdates = $menu.Items.Add('Updates (Manage Plugins)...'); $miUpdates.Add_Click({ Start-Process $PluginsUrl })
+$miScan = New-Object System.Windows.Forms.ToolStripMenuItem 'Scan music library'
+$miScanNew = $miScan.DropDownItems.Add('Look for new and changed music'); $miScanNew.Add_Click({ Start-Scan @('rescan') 'new and changed music' })
+$miScanLists = $miScan.DropDownItems.Add('Playlists only'); $miScanLists.Add_Click({ Start-Scan @('rescan', 'playlists') 'playlists only' })
+[void]$miScan.DropDownItems.Add('-')
+$miScanAll = $miScan.DropDownItems.Add('Clear and rescan everything (slow)...'); $miScanAll.Add_Click({ Start-Scan @('wipecache') 'clear and rescan everything' })
+[void]$menu.Items.Add($miScan)
 [void]$menu.Items.Add('-')
 $miRestart = $menu.Items.Add('Restart LMS'); $miRestart.Add_Click({ Restart-Lms })
 $miStart = $menu.Items.Add('Start LMS'); $miStart.Add_Click({ Start-Lms })
@@ -355,6 +387,8 @@ function Set-State([string]$new, $info) {
   $miStart.Visible = -not $running
   $miStop.Visible = [bool]$running
   $miRestart.Enabled = [bool]($script:svcName)
+  $miScan.Enabled = ($new -eq 'green') -and -not ($info -and $info.Scanning)
+  $miScan.Text = $(if ($info -and $info.Scanning) { 'Scan music library (scanning now...)' } else { 'Scan music library' })
 
   # Updates waiting: mark the menu item, and say so once per new set of updates
   $upd = ''
