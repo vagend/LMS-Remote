@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.7.2).
+/* Home Music remote for Lyrion Music Server (version 2.7.3).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -411,6 +411,20 @@
     var t = e.target; if (!(t && t.type === 'range' && (t.dataset.vol || t.id === 'fVol'))) { return; }
     gesture = { el: t, start: Number(t.value), x0: e.clientX, y0: e.clientY, moved: false, active: true, endedAt: 0 };
     volStart(t);
+  }
+  // On an iPhone the knob jumps to wherever a finger touches the track, before any of the code above runs.
+  // So a touch that doesn't land on the knob itself is cancelled straight away: the knob doesn't move at all.
+  // Dragging still works by grabbing the knob (the way iPhone sliders normally work).
+  var THUMB_W = 28, GRAB_PX = 24;
+  function thumbX(t) {
+    var r = t.getBoundingClientRect(), min = Number(t.min || 0), max = Number(t.max || 100);
+    var f = max > min ? (Number(t.value) - min) / (max - min) : 0;
+    return r.left + THUMB_W / 2 + f * (r.width - THUMB_W);
+  }
+  function onTouchStart(e) {
+    var t = e.target; if (!(t && t.type === 'range' && (t.dataset.vol || t.id === 'fVol'))) { return; }
+    var touch = e.touches && e.touches[0]; if (!touch) { return; }
+    if (Math.abs(touch.clientX - thumbX(t)) > GRAB_PX) { e.preventDefault(); }
   }
   function onPointerMove(e) {
     if (!gesture.active || gesture.moved) { return; }
@@ -1678,6 +1692,7 @@
     document.addEventListener('input', onVolInput);
     document.addEventListener('change', onVolEnd);
     document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('touchstart', onTouchStart, { capture: true, passive: false });
     document.addEventListener('pointermove', onPointerMove, true);
     document.addEventListener('pointerup', onPointerUp, true);
     document.addEventListener('pointercancel', onPointerUp, true);
