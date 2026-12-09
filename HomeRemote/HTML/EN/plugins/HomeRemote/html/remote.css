@@ -336,3 +336,9 @@ mark { background: none; color: var(--accent); font-weight: 700; }
 .fatal { position: fixed; left: 12px; right: 12px; top: calc(12px + env(safe-area-inset-top, 0px)); z-index: 50; background: #5a2329; color: #fff; padding: 12px 14px; border-radius: 12px; font-size: 14px; }
 .fatal pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; margin: 8px 0; user-select: all; -webkit-user-select: all; }
 .fatal small { opacity: .75; }
+
+/* Mute shortcut in the full player */
+.fullvol .fmute { width: 40px; height: 40px; flex: none; border: 0; border-radius: 50%; background: none; color: var(--muted); display: grid; place-items: center; padding: 0; }
+.fullvol .fmute .ico { width: 22px; height: 22px; }
+.fullvol .fmute.muted { background: var(--warn-bg); color: var(--warn); }
+.fullvol input:disabled { opacity: .35; }

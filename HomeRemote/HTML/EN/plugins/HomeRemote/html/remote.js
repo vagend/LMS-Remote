@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.7.3).
+/* Home Music remote for Lyrion Music Server (version 2.7.4).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -412,20 +412,6 @@
     gesture = { el: t, start: Number(t.value), x0: e.clientX, y0: e.clientY, moved: false, active: true, endedAt: 0 };
     volStart(t);
   }
-  // On an iPhone the knob jumps to wherever a finger touches the track, before any of the code above runs.
-  // So a touch that doesn't land on the knob itself is cancelled straight away: the knob doesn't move at all.
-  // Dragging still works by grabbing the knob (the way iPhone sliders normally work).
-  var THUMB_W = 28, GRAB_PX = 24;
-  function thumbX(t) {
-    var r = t.getBoundingClientRect(), min = Number(t.min || 0), max = Number(t.max || 100);
-    var f = max > min ? (Number(t.value) - min) / (max - min) : 0;
-    return r.left + THUMB_W / 2 + f * (r.width - THUMB_W);
-  }
-  function onTouchStart(e) {
-    var t = e.target; if (!(t && t.type === 'range' && (t.dataset.vol || t.id === 'fVol'))) { return; }
-    var touch = e.touches && e.touches[0]; if (!touch) { return; }
-    if (Math.abs(touch.clientX - thumbX(t)) > GRAB_PX) { e.preventDefault(); }
-  }
   function onPointerMove(e) {
     if (!gesture.active || gesture.moved) { return; }
     if (Math.abs(e.clientX - gesture.x0) > TAP_SLOP_PX || Math.abs(e.clientY - gesture.y0) > TAP_SLOP_PX) { gesture.moved = true; }
@@ -613,6 +599,15 @@
     $('fRepeat').classList.toggle('on', rp > 0); $('fRepeat').setAttribute('aria-pressed', rp > 0);
     $('fRepeat').setAttribute('aria-label', rp === 1 ? 'Repeat this song' : (rp === 2 ? 'Repeat all' : 'Repeat off'));
     var one = $('fRepeat').querySelector('.one'); if (rp === 1 && !one) { $('fRepeat').insertAdjacentHTML('beforeend', '<span class="one">1</span>'); } if (rp !== 1 && one) { one.remove(); }
+    // speaker icon left of the volume: shows muted when every room here is muted
+    var allMuted = n.info.rooms.length > 0 && n.info.rooms.every(function (id) { return !!state.muted[id]; });
+    if ($('fMute').dataset.muted !== String(allMuted)) {
+      $('fMute').dataset.muted = String(allMuted);
+      $('fMute').innerHTML = allMuted ? ICONS.muted : ICONS.volLow;
+      $('fMute').classList.toggle('muted', allMuted);
+      $('fMute').setAttribute('aria-pressed', allMuted); $('fMute').setAttribute('aria-label', allMuted ? 'Unmute' : 'Mute');
+      $('fVol').disabled = allMuted;
+    }
     if (slider.el !== $('fVol') && !isDragging()) {
       var vols = n.info.rooms.map(shownVol);
       $('fVol').value = Math.round(vols.reduce(function (a, b) { return a + b; }, 0) / (vols.length || 1));
@@ -1692,7 +1687,6 @@
     document.addEventListener('input', onVolInput);
     document.addEventListener('change', onVolEnd);
     document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('touchstart', onTouchStart, { capture: true, passive: false });
     document.addEventListener('pointermove', onPointerMove, true);
     document.addEventListener('pointerup', onPointerUp, true);
     document.addEventListener('pointercancel', onPointerUp, true);
@@ -1732,6 +1726,14 @@
     $('npPlay').addEventListener('click', function () { var n = npStatus(); if (n.st) { cmdTarget(n.st.mode === 'play' ? ['pause', '1'] : (n.st.mode === 'pause' ? ['pause', '0'] : ['play'])); } });
     $('npNext').addEventListener('click', function () { cmdTarget(['playlist', 'index', '+1']); });
     $('fullClose').addEventListener('click', closeFull);
+    // Mute shortcut: the speaker icon left of the full player's volume mutes every room playing here; tap again to unmute.
+    $('fMute').addEventListener('click', function () {
+      var rooms = npStatus().info.rooms; if (!rooms.length) { return; }
+      var mute = !rooms.every(function (id) { return !!state.muted[id]; });
+      rooms.forEach(function (id) { state.muted[id] = mute; });
+      renderFull();
+      Promise.all(rooms.map(function (id) { return rpc(id, ['mixer', 'muting', mute ? 1 : 0]); })).then(function () { setTimeout(refresh, 300); }).catch(fail);
+    });
     $('fPlay').addEventListener('click', function () { var n = npStatus(); if (n.st) { cmdTarget(n.st.mode === 'play' ? ['pause', '1'] : (n.st.mode === 'pause' ? ['pause', '0'] : ['play'])); } });
     $('fNext').addEventListener('click', function () { cmdTarget(['playlist', 'index', '+1']); });
     $('fPrev').addEventListener('click', function () { cmdTarget(state.full.pos > 3 ? ['time', 0] : ['playlist', 'index', '-1']); });
