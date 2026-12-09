@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.7.1).
+/* Home Music remote for Lyrion Music Server (version 2.7.2).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -379,8 +379,20 @@
     var delta = Number(el.value) - slider.start;
     rooms.forEach(function (id) { sendVol(id, (slider.base[id] !== undefined ? slider.base[id] : shownVol(id)) + delta); });
   }
+  // A touch that doesn't move is not a volume change: tapping a slider (or brushing it while handling the phone)
+  // leaves the volume where it was. Only a drag of more than a few pixels changes it.
+  var TAP_SLOP_PX = 8;
+  var gesture = { el: null, start: 0, x0: 0, y0: 0, moved: false, active: false, endedAt: 0 };
+  function isTap(t) {
+    return gesture.el === t && !gesture.moved && (gesture.active || Date.now() - gesture.endedAt < 700);
+  }
+  function undoTap(t) {
+    t.value = gesture.start;
+    if (t.nextElementSibling && t.nextElementSibling.tagName === 'OUTPUT') { t.nextElementSibling.textContent = t.value; }
+  }
   function onVolInput(e) {
     var t = e.target; if (t.type !== 'range' || !(t.dataset.vol || t.id === 'fVol')) { return; }
+    if (isTap(t)) { undoTap(t); return; }
     volStart(t);
     if (t.nextElementSibling && t.nextElementSibling.tagName === 'OUTPUT') { t.nextElementSibling.textContent = t.value; }
     var now = Date.now();
@@ -389,13 +401,25 @@
   }
   function onVolEnd(e) {
     var t = e.target; if (t.type !== 'range' || !(t.dataset.vol || t.id === 'fVol')) { return; }
+    if (isTap(t)) { undoTap(t); clearTimeout(slider.timer); slider.el = null; slider.until = Date.now() + 800; t.blur(); return; }
     volStart(t); clearTimeout(slider.timer); volApply(t);
     slider.el = null; slider.until = Date.now() + 800;
     t.blur();
     setTimeout(refresh, 400);
   }
-  function onPointerDown(e) { var t = e.target; if (t && t.type === 'range' && (t.dataset.vol || t.id === 'fVol')) { volStart(t); } }
-  function onPointerUp() { if (slider.el) { slider.until = Date.now() + 800; slider.el = null; } }
+  function onPointerDown(e) {
+    var t = e.target; if (!(t && t.type === 'range' && (t.dataset.vol || t.id === 'fVol'))) { return; }
+    gesture = { el: t, start: Number(t.value), x0: e.clientX, y0: e.clientY, moved: false, active: true, endedAt: 0 };
+    volStart(t);
+  }
+  function onPointerMove(e) {
+    if (!gesture.active || gesture.moved) { return; }
+    if (Math.abs(e.clientX - gesture.x0) > TAP_SLOP_PX || Math.abs(e.clientY - gesture.y0) > TAP_SLOP_PX) { gesture.moved = true; }
+  }
+  function onPointerUp() {
+    if (gesture.active) { gesture.active = false; gesture.endedAt = Date.now(); if (!gesture.moved && gesture.el) { undoTap(gesture.el); } }
+    if (slider.el) { slider.until = Date.now() + 800; slider.el = null; }
+  }
 
   // ---- Play to chooser ---------------------------------------------------------------------------
   // Single: tap one room. Multi: tick rooms (or tap a saved set), then Done.
@@ -1654,6 +1678,7 @@
     document.addEventListener('input', onVolInput);
     document.addEventListener('change', onVolEnd);
     document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('pointermove', onPointerMove, true);
     document.addEventListener('pointerup', onPointerUp, true);
     document.addEventListener('pointercancel', onPointerUp, true);
     $('roomsShownBtn').addEventListener('click', openRoomsShown);
