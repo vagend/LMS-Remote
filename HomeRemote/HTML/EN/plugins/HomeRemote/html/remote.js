@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.7.4).
+/* Home Music remote for Lyrion Music Server (version 2.7.5).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -310,7 +310,7 @@
       html += '<div class="rm-art" style="' + (title ? 'background-image:url(\'' + esc(currentCover(p.id, 100, title)) + '\')' : '') + '"></div>';
       html += '<button class="rm-main" type="button" data-pickroom="' + esc(p.id) + '"><div class="rm-name">' + esc(p.name) +
         (tag ? '<span class="tag">' + esc(tag) + '</span>' : '') + (isTarget ? '<span class="tag pt">Play to</span>' : '') + '</div>';
-      html += '<div class="rm-song">' + (title ? '<b>' + esc(title) + '</b>' + (song.artist ? ' · ' + esc(song.artist) : '') + (st.mode === 'pause' ? ' (paused)' : '') : 'Nothing playing') + '</div></button>';
+      html += '<div class="rm-song">' + (title ? srcTag(song) + ' <b>' + esc(title) + '</b>' + (song.artist ? ' · ' + esc(song.artist) : '') + (st.mode === 'pause' ? ' (paused)' : '') : 'Nothing playing') + '</div></button>';
       html += '<button class="icon-btn' + (on ? ' on' : '') + '" type="button" data-rpp="' + esc(p.id) + '"' + (title ? '' : ' disabled') + ' aria-label="' + (on ? 'Pause ' : 'Play ') + esc(p.name) + '">' + (on ? ICONS.pause : ICONS.play) + '</button></div>';
       html += '<div class="vol"><button class="icon-btn' + (muted ? ' muted' : '') + '" type="button" data-mute="' + esc(p.id) + '" aria-pressed="' + muted + '" aria-label="' + (muted ? 'Unmute ' : 'Mute ') + esc(p.name) + '">' + (muted ? ICONS.muted : ICONS.volLow) + '</button>';
       html += '<input type="range" min="0" max="100" value="' + vol + '" id="rv-' + esc(p.id) + '" data-vol="' + esc(p.id) + '" aria-label="' + esc(p.name) + ' volume"' + (muted ? ' disabled' : '') + '><output>' + (muted ? 0 : vol) + '</output></div></section>';
@@ -555,12 +555,18 @@
     if (!info.rooms.length || !info.live) { return { info: info, st: null }; }
     return { info: info, st: state.status[info.master] || null };
   }
+  // Where the music comes from: LMS gives each song's address; Spotify songs start with spotify:
+  function sourceOf(song) { var u = String((song && song.url) || ''); return !u ? '' : (/^spotify:/i.test(u) ? 'spotify' : 'mine'); }
+  function srcTag(song) {
+    var k = sourceOf(song);
+    return k === 'spotify' ? '<span class="src sp">Spotify</span>' : (k === 'mine' ? '<span class="src mm">My Music</span>' : '');
+  }
   function renderNp() {
     var n = npStatus(), st = n.st, song = st && st.playlist_loop && st.playlist_loop[0];
     var has = !!(song && (song.title || st.current_title));
     var title = has ? (song.title || st.current_title) : '';
     if (has && state.target) { state.target.title = title; }
-    $('npWhere').textContent = (has ? 'Playing in ' : 'Play to ') + n.info.name;
+    $('npWhere').innerHTML = esc((has ? 'Playing in ' : 'Play to ') + n.info.name) + (has ? ' ' + srcTag(song) : '');
     $('npWhere').className = 'where' + (has && st.mode === 'play' ? '' : ' off');
     $('npSong').textContent = has ? title + (song.artist ? ' · ' + song.artist : '') : 'Nothing playing here. Pick some music.';
     $('npArt').style.backgroundImage = has ? 'url(\'' + currentCover(n.info.master, 100, title) + '\')' : '';
@@ -586,7 +592,7 @@
     $('fPlace').textContent = n.info.name;
     $('fArt').style.backgroundImage = title ? 'url(\'' + currentCover(n.info.master, 600, title) + '\')' : '';
     $('fSong').textContent = title || 'Nothing playing';
-    $('fArtist').textContent = [song.artist, song.album].filter(Boolean).join(' — ');
+    $('fArtist').innerHTML = esc([song.artist, song.album].filter(Boolean).join(' — ')) + ' ' + srcTag(song);
     var dur = Number(st.duration || 0), pos = state.full.pos;
     $('fProg').max = dur > 0 ? Math.round(dur) : 100; $('fProg').disabled = !(dur > 0);
     if (!state.full.dragging) { $('fProg').value = Math.min(Math.round(pos), dur || 0); }
@@ -1666,7 +1672,7 @@
       // saved sets and hidden rooms can be changed on the other phone: pick them up every so often
       var extra = Date.now() - state.setsAt > SETS_RELOAD_MS ? (state.setsAt = Date.now(), [loadSets(), loadHidden()]) : [];
       return Promise.all(extra.concat(state.players.map(function (p) {
-        return Promise.all([rpc(p.id, ['status', '-', 1, 'tags:al']), rpc(p.id, ['mixer', 'muting', '?'])]).then(function (r) {
+        return Promise.all([rpc(p.id, ['status', '-', 1, 'tags:alu']), rpc(p.id, ['mixer', 'muting', '?'])]).then(function (r) {
           state.status[p.id] = r[0]; state.muted[p.id] = Number(r[1]._muting || 0) === 1;
         });
       })));

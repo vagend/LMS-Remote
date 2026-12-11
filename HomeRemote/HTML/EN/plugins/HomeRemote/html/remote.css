@@ -342,3 +342,8 @@ mark { background: none; color: var(--accent); font-weight: 700; }
 .fullvol .fmute .ico { width: 22px; height: 22px; }
 .fullvol .fmute.muted { background: var(--warn-bg); color: var(--warn); }
 .fullvol input:disabled { opacity: .35; }
+
+/* Where the music comes from */
+.src { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .02em; padding: 1px 7px; border-radius: 999px; vertical-align: 1px; white-space: nowrap; }
+.src.sp { background: #1db954; color: #06200f; }
+.src.mm { background: var(--accent); color: var(--accent-text); }

@@ -51,3 +51,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 .flash { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(16,19,24,.92); z-index: 9; font-size: 12vw; font-weight: 700; color: #4f9cf9; }
 .flash small { font-size: 2.6vw; color: #c9ced8; font-weight: 400; margin-top: 1vh; }
 .status { position: fixed; right: 3vw; top: 3vh; font-size: 1.4vw; color: #f5b74f; }
+
+/* Where the music comes from */
+.srcrow { margin-top: 1.2vh; }
+.src { display: inline-block; font-size: 1.3vw; font-weight: 800; letter-spacing: .03em; padding: .2vw .9vw; border-radius: 2vw; }
+.src.sp { background: #1db954; color: #06200f; }
+.src.mm { background: #4f9cf9; color: #0b1220; }
+.mini .src { font-size: 1.1vw; vertical-align: .15vw; }

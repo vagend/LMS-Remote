@@ -32,10 +32,10 @@
     '<div class="idle" id="idle"><div class="clock" id="clock"></div><div class="iname">Home Music</div><div class="how" id="idleHow"></div></div>' +
     '<main class="np" id="np" hidden>' +
     '  <div class="left"><div class="art" id="art"></div>' +
-    '    <div class="meta"><div class="title" id="title"></div><div class="artist" id="artist"></div><div class="album" id="album"></div></div>' +
+    '    <div class="meta"><div class="title" id="title"></div><div class="artist" id="artist"></div><div class="album" id="album"></div><div class="srcrow" id="src"></div></div>' +
     '    <div class="prog"><div class="bar"><i id="barFill"></i></div><div class="times"><span id="pos"></span><span id="dur"></span></div></div></div>' +
     '  <div class="lyr" id="lyr"><div class="lyr-in" id="lyrIn"></div></div>' +
-    '  <div class="mini" id="mini"><b id="miniTitle"></b> <span id="miniArtist"></span></div>' +
+    '  <div class="mini" id="mini"><span id="miniSrc"></span> <b id="miniTitle"></b> <span id="miniArtist"></span></div>' +
     '</main>' +
     '<div class="where" id="where"></div>' +
     '<div class="flash" id="flash" hidden></div>' +
@@ -93,12 +93,12 @@
       st.room = roomId();
       if (!st.room) {
         // no room chosen yet: follow whichever room is playing
-        return Promise.all(st.players.map(function (p) { return rpc(p.id, ['status', '-', 1, 'tags:al']).then(function (r) { return { id: p.id, r: r }; }); })).then(function (all) {
+        return Promise.all(st.players.map(function (p) { return rpc(p.id, ['status', '-', 1, 'tags:alu']).then(function (r) { return { id: p.id, r: r }; }); })).then(function (all) {
           var playing = all.filter(function (x) { return x.r.mode === 'play'; })[0];
           return playing ? playing : null;
         });
       }
-      return rpc(st.room, ['status', '-', 1, 'tags:al']).then(function (r) { return { id: st.room, r: r }; });
+      return rpc(st.room, ['status', '-', 1, 'tags:alu']).then(function (r) { return { id: st.room, r: r }; });
     }).then(function (x) {
       st.fails = 0; $('status').textContent = '';
       st.status = x ? x.r : null; st.master = x ? (x.r.sync_master || x.id) : null; st.shown = x ? x.id : null;
@@ -136,6 +136,9 @@
     var t = song(), key = [t.title, t.artist, t.album].join('|');
     $('title').textContent = t.title || s.current_title || ''; $('artist').textContent = t.artist || ''; $('album').textContent = t.album || '';
     $('miniTitle').textContent = t.title || ''; $('miniArtist').textContent = t.artist || '';
+    // where the music comes from: Spotify songs' addresses start with spotify:
+    var u = String(t.url || ''), tag = !u ? '' : (/^spotify:/i.test(u) ? '<span class="src sp">Spotify</span>' : '<span class="src mm">My Music</span>');
+    $('src').innerHTML = tag; $('miniSrc').innerHTML = tag;
     if (key !== st.key) {
       st.key = key;
       $('art').style.backgroundImage = 'url(\'' + cover(800) + '\')';
