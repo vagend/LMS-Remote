@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.7.6).
+/* Home Music remote for Lyrion Music Server (version 2.7.7).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -250,9 +250,20 @@
   }
   // Link the rooms so they play as one; returns the room to send music to.
   // In LMS, a room that leaves a sync group stops on its own and the rest keep playing (StreamingController::unsync).
+  // Rooms that were turned off are switched back on when you play to them. The "was playing" note is
+  // cleared first so LMS doesn't resume the old song there before the new music starts.
+  function isOff(id) { return String((state.status[id] || {}).power) === '0'; }
+  function powerOn(rooms) {
+    var jobs = [];
+    rooms.filter(isOff).forEach(function (x) {
+      jobs.push(function () { return rpc(x, ['playerpref', 'playingAtPowerOff', '0']); });
+      jobs.push(function () { return rpc(x, ['power', '1']); });
+    });
+    return seq(jobs);
+  }
   function prepare(rooms) {
     var set0 = syncSet(rooms[0]);
-    if (sameMembers(set0, rooms)) { return Promise.resolve(set0[0]); }
+    if (sameMembers(set0, rooms)) { return powerOn(rooms).then(function () { return set0[0]; }); }
     var jobs = [], leaving = {}, master = rooms[0];
     rooms.forEach(function (x) {
       var set = syncSet(x);
@@ -263,7 +274,7 @@
       if (x === master || (!leaving[x] && masterSet.indexOf(x) >= 0)) { return; }
       jobs.push(function () { return rpc(master, ['sync', x]); });
     });
-    return seq(jobs).then(function () { return master; });
+    return seq(jobs).then(function () { return powerOn(rooms); }).then(function () { return master; });
   }
   // cmds: list of LMS commands to send to the room(s), in order.
   function playTo(cmds, label) {
@@ -292,7 +303,7 @@
       add.forEach(function (x) { if (syncSet(x).length > 1) { jobs.push(function () { return rpc(x, ['sync', '-']); }); } });
       add.forEach(function (x) { jobs.push(function () { return rpc(master, ['sync', x]); }); });
       drop.forEach(function (x) { jobs.push(function () { return rpc(x, ['sync', '-']); }); jobs.push(function () { return rpc(x, ['stop']); }); });
-      return seq(jobs).then(function () { return true; });
+      return seq(jobs).then(function () { return powerOn(add); }).then(function () { return true; });
     });
   }
 
