@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.7.5).
+/* Home Music remote for Lyrion Music Server (version 2.7.6).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -103,6 +103,7 @@
     down: '<svg class="ico stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
     volLow: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3l4.3-3.6c.6-.5 1.7-.1 1.7.8v10.6c0 .9-1.1 1.3-1.7.8L7 14.5H4c-.6 0-1-.4-1-1v-3c0-.6.4-1 1-1z"/></svg>',
     muted: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5h3l4.3-3.6c.6-.5 1.7-.1 1.7.8v10.6c0 .9-1.1 1.3-1.7.8L6 14.5H3c-.6 0-1-.4-1-1v-3c0-.6.4-1 1-1z"/><path d="M16 9.5l5 5M21 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+    power: '<svg class="ico stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v8"/><path d="M6.6 6.6a7.5 7.5 0 1 0 10.8 0"/></svg>',
     volHigh: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5h3l4.3-3.6c.6-.5 1.7-.1 1.7.8v10.6c0 .9-1.1 1.3-1.7.8L6 14.5H3c-.6 0-1-.4-1-1v-3c0-.6.4-1 1-1z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>'
   };
   function fillIcons() { Array.prototype.forEach.call(document.querySelectorAll('i[data-ico]'), function (el) { el.outerHTML = ICONS[el.getAttribute('data-ico')]; }); }
@@ -303,15 +304,17 @@
     state.players.forEach(function (p) {
       var st = state.status[p.id] || {}, song = (st.playlist_loop && st.playlist_loop[0]) || {};
       var title = song.title || st.current_title || '', on = st.mode === 'play', set = syncSet(p.id);
-      var vol = shownVol(p.id), muted = !!state.muted[p.id], isTarget = inTarget(p.id);
+      var vol = shownVol(p.id), muted = !!state.muted[p.id], isTarget = inTarget(p.id), off = String(st.power) === '0';
       var tag = set.length > 1 ? 'with ' + listNames(set.filter(function (x) { return x !== p.id; })) : '';
       if (on) { playing++; }
-      html += '<section class="rm' + (isTarget ? ' target' : '') + '" aria-label="' + esc(p.name) + '"><div class="rm-head">';
+      html += '<section class="rm' + (isTarget ? ' target' : '') + (off ? ' off' : '') + '" aria-label="' + esc(p.name) + '"><div class="rm-head">';
       html += '<div class="rm-art" style="' + (title ? 'background-image:url(\'' + esc(currentCover(p.id, 100, title)) + '\')' : '') + '"></div>';
       html += '<button class="rm-main" type="button" data-pickroom="' + esc(p.id) + '"><div class="rm-name">' + esc(p.name) +
         (tag ? '<span class="tag">' + esc(tag) + '</span>' : '') + (isTarget ? '<span class="tag pt">Play to</span>' : '') + '</div>';
-      html += '<div class="rm-song">' + (title ? srcTag(song) + ' <b>' + esc(title) + '</b>' + (song.artist ? ' · ' + esc(song.artist) : '') + (st.mode === 'pause' ? ' (paused)' : '') : 'Nothing playing') + '</div></button>';
-      html += '<button class="icon-btn' + (on ? ' on' : '') + '" type="button" data-rpp="' + esc(p.id) + '"' + (title ? '' : ' disabled') + ' aria-label="' + (on ? 'Pause ' : 'Play ') + esc(p.name) + '">' + (on ? ICONS.pause : ICONS.play) + '</button></div>';
+      html += '<div class="rm-song">' + (off ? 'Off' : title ? srcTag(song) + ' <b>' + esc(title) + '</b>' + (song.artist ? ' · ' + esc(song.artist) : '') + (st.mode === 'pause' ? ' (paused)' : '') : 'Nothing playing') + '</div></button>';
+      html += '<button class="icon-btn' + (on ? ' on' : '') + '" type="button" data-rpp="' + esc(p.id) + '"' + (title ? '' : ' disabled') + ' aria-label="' + (on ? 'Pause ' : 'Play ') + esc(p.name) + '">' + (on ? ICONS.pause : ICONS.play) + '</button>';
+      html += '<button class="icon-btn pow' + (off ? ' isoff' : '') + (powArmed === p.id ? ' armed' : '') + '" type="button" data-rpow="' + esc(p.id) + '" aria-label="' +
+        (off ? 'Turn on ' : 'Turn off ') + esc(p.name) + '">' + (powArmed === p.id ? '<span>Off?</span>' : ICONS.power) + '</button></div>';
       html += '<div class="vol"><button class="icon-btn' + (muted ? ' muted' : '') + '" type="button" data-mute="' + esc(p.id) + '" aria-pressed="' + muted + '" aria-label="' + (muted ? 'Unmute ' : 'Mute ') + esc(p.name) + '">' + (muted ? ICONS.muted : ICONS.volLow) + '</button>';
       html += '<input type="range" min="0" max="100" value="' + vol + '" id="rv-' + esc(p.id) + '" data-vol="' + esc(p.id) + '" aria-label="' + esc(p.name) + ' volume"' + (muted ? ' disabled' : '') + '><output>' + (muted ? 0 : vol) + '</output></div></section>';
     });
@@ -322,6 +325,28 @@
   }
 
   var stopArmed = null;
+  // Turn a room off: first tap arms the button ("Off?"), second tap within 3 s turns it off.
+  // Off = stopped, taken out of any group, and switched off in LMS, so the player lets go of its
+  // sound output straight away (the Living Room Pi then hands the Yamaha back to the TV).
+  var powArmed = null, powTimer = null;
+  function onPower(id) {
+    var st = state.status[id] || {};
+    if (String(st.power) === '0') {
+      rpc(id, ['power', '1']).then(function () { toast(nameOf(id) + ' is on'); setTimeout(refresh, 400); }).catch(fail);
+      return;
+    }
+    if (powArmed !== id) {
+      powArmed = id; clearTimeout(powTimer);
+      powTimer = setTimeout(function () { powArmed = null; renderRooms(); }, 3000);
+      renderRooms(); return;
+    }
+    clearTimeout(powTimer); powArmed = null;
+    var set = syncSet(id);
+    var first = set.length > 1 ? rpc(id, ['sync', '-']) : Promise.resolve();
+    first.then(function () { return rpc(id, ['power', '0']); })
+      .then(function () { toast(nameOf(id) + ' is off'); setTimeout(refresh, 400); }).catch(fail);
+    renderRooms();
+  }
   function onStopAll() {
     var b = $('stopAll');
     if (!stopArmed) {
@@ -342,7 +367,8 @@
       if (hasMusic(set[0])) { setTarget(set, true); render(); openFull(); } else { setTarget([d.pickroom], false); showTab('music'); }
       return;
     }
-    if (d.rpp) { var st = state.status[d.rpp] || {}; rpc(d.rpp, st.mode === 'play' ? ['pause', '1'] : ['pause', '0']).then(function () { setTimeout(refresh, 300); }).catch(fail); return; }
+    if (d.rpow) { onPower(d.rpow); return; }
+    if (d.rpp) { var st = state.status[d.rpp] || {}; (String(st.power) === '0' ? rpc(d.rpp, ['power', '1']) : Promise.resolve()).then(function () { return rpc(d.rpp, st.mode === 'play' ? ['pause', '1'] : ['pause', '0']); }).then(function () { setTimeout(refresh, 300); }).catch(fail); return; }
     if (d.mute) { var m = !state.muted[d.mute]; state.muted[d.mute] = m; renderRooms(); rpc(d.mute, ['mixer', 'muting', m ? 1 : 0]).then(function () { toast((m ? 'Muted ' : 'Unmuted ') + nameOf(d.mute)); }).catch(fail); }
   }
 

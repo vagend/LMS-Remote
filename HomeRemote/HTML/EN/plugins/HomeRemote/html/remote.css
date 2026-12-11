@@ -158,6 +158,10 @@ mark { background: none; color: var(--accent); font-weight: 700; }
 .icon-btn.on { background: var(--text); color: var(--bg); }
 .icon-btn.muted { background: var(--warn-bg); color: var(--warn); }
 .icon-btn[disabled] { opacity: .35; }
+.icon-btn.pow { margin-left: 6px; }
+.icon-btn.pow.isoff { color: var(--muted); }
+.icon-btn.pow.armed { width: auto; padding: 0 12px; border-radius: 999px; background: var(--warn-bg); color: var(--warn); font-weight: 700; font-size: 14px; }
+.rm.off .rm-art, .rm.off .rm-main { opacity: .55; }
 .vol { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .vol label { width: 92px; flex: none; font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vol label.master { color: var(--text); font-weight: 600; }
