@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.7.7).
+/* Home Music remote for Lyrion Music Server (version 2.7.8).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -39,6 +39,13 @@
   var HIDDEN_GENRES_PREF = 'plugin.homeremote:hiddengenres';
   var KEEP_CHECK_MS = 30000;
   var TVS_PREF = 'plugin.homeremote:tvs';
+  // House setting: tapping a lyric line jumps the song to that line. Off unless switched on in House settings.
+  var LYRTAP_PREF = 'plugin.homeremote:lyrtap';
+  var lyrTap = false;
+  function loadLyrTap() {
+    return rpc('', ['pref', LYRTAP_PREF, '?']).then(function (r) { lyrTap = String(r._p2) === '1'; }).catch(function () { /* optional */ })
+      .then(function () { $('fLyrScroll').classList.toggle('tapjump', lyrTap); });
+  }
   var SPOTIFY_HIDE = /podcast|episode|audiobook|\bshows?\b|transfer playback|^account$/i;
   var SPOTIFY_RENAME = { 'Albums': 'Your albums', 'Artists': 'Artists you follow', 'Playlists': 'Your playlists',
     'Songs': 'Liked songs', 'Home': 'Spotify home (made for you)', 'Top Tracks': 'Top tracks chart' };
@@ -709,7 +716,7 @@
       $('fLyrScroll').innerHTML = '<div class="lyr-plain">' + d.plain.split(/\n/).map(function (l) { return '<p>' + (esc(l) || '&nbsp;') + '</p>'; }).join('') + '</div>';
       $('fLyrScroll').scrollTop = 0;
     }
-    $('fLyrSrc').textContent = 'Lyrics from ' + d.source + (d.lines ? ' · tap a line to jump there' : '');
+    $('fLyrSrc').textContent = 'Lyrics from ' + d.source + (d.lines && lyrTap ? ' · tap a line to jump there' : '');
     lyr.idx = -2; highlightLyrics(true);
   }
   function highlightLyrics(jump) {
@@ -723,6 +730,7 @@
     if (el) { box.scrollTo({ top: el.offsetTop - box.clientHeight / 2 + el.offsetHeight / 2, behavior: jump ? 'auto' : 'smooth' }); }
   }
   function onLyricsClick(e) {
+    if (!lyrTap) { return; }
     var p = e.target.closest('[data-li]'); if (!p || !lyr.data || !lyr.data.lines) { return; }
     var t = lyr.data.lines[Number(p.dataset.li)].t;
     state.full.pos = t; state.full.at = Date.now(); lyr.idx = -2;
@@ -1540,7 +1548,16 @@
       if (!opts.length) { html += '<p class="empty">No rooms are connected, so the choices can\'t be loaded.</p>'; }
       opts.forEach(function (o) { html += '<label class="radio"><input type="radio" name="keep" value="' + esc(o.value) + '"' + (o.value === state.keep.value ? ' checked' : '') + '> ' + esc(o.value === '0' ? 'Off' : o.label) + '</label>'; });
       html += '<div class="actions"><button class="btn primary" type="button" id="keepSave">Save</button></div>';
+      html += '<div class="section">Lyrics</div><label class="radio"><input type="checkbox" id="lyrTapBox"' + (lyrTap ? ' checked' : '') +
+        '> Tap a line of the lyrics to jump the song there</label><p class="empty">Off: tapping the lyrics does nothing. Applies to both phones.</p>';
       $('sheetBody').innerHTML = html;
+      $('lyrTapBox').onchange = function () {
+        var on = this.checked;
+        rpc('', ['pref', LYRTAP_PREF, on ? '1' : '0']).then(function () {
+          lyrTap = on; $('fLyrScroll').classList.toggle('tapjump', on);
+          toast(on ? 'Tapping the lyrics now jumps the song' : 'Tapping the lyrics does nothing now');
+        }).catch(fail);
+      };
       $('keepSave').onclick = function () {
         var sel = $('sheetBody').querySelector('input[name=keep]:checked');
         if (!sel) { closeSheet(); return; }
@@ -1725,6 +1742,7 @@
     applyScheme(getScheme());
     fillIcons();
     loadTarget();
+    loadLyrTap();
 
     $('roomList').addEventListener('click', onRoomsClick);
     document.addEventListener('input', onVolInput);
