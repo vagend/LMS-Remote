@@ -196,4 +196,17 @@
   poll(); setInterval(poll, POLL_MS);
   setInterval(function () { if (hasMusic()) { drawProgress(); } }, 250);
   awake(); document.addEventListener('visibilitychange', awake);
+
+  // Full screen: browsers only allow it after a button press, so the first press of OK (or a click) on this page
+  // asks for it (Silk on Fire TV has no full-screen setting of its own). After the page reloads itself, press OK again.
+  function goFull() {
+    var d = document, el = d.documentElement;
+    if (d.fullscreenElement || d.webkitFullscreenElement) { return; }
+    try {
+      var r = el.requestFullscreen ? el.requestFullscreen() : (el.webkitRequestFullscreen ? el.webkitRequestFullscreen() : null);
+      if (r && r.catch) { r.catch(function () { }); }
+    } catch (e) { }
+  }
+  document.addEventListener('click', goFull);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.keyCode === 13 || e.keyCode === 23) { goFull(); } });
 })();
