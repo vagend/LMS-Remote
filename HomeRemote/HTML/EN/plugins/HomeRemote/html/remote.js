@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.7.9).
+/* Home Music remote for Lyrion Music Server (version 2.8.0).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -1394,7 +1394,17 @@
     var songs = all.filter(spIsSong);
     var other = all.filter(function (it) { return !spIsSong(it) && it.type !== 'search' && it.type !== 'text' && it.type !== 'textarea'; });
     state.spSongs = songs;
-    var html = '<div class="ptitle">' + esc(last.name) + '</div><p class="psub">' + songs.length + (songs.length === 1 ? ' song' : ' songs') + '</p>';
+    // Search results: Artists, Albums, Playlists... first, then the songs, so you don't scroll past every song.
+    var isSearch = last.raw === 'search';
+    function otherList() {
+      return '<ul class="list">' + other.map(function (it) {
+        var name = spName(it), action = /^(follow artist|add album to library)/i.test(name);
+        return row('data-sp="' + esc(it.id) + '" data-name="' + esc(name) + '" data-raw="' + esc(name) + '" data-opens="1" data-songlist="0" data-audio="0"', esc(name), '', action ? '' : thumbImg(it.image ? imgUrl(it.image) : ''), !action, action ? 'action' : '');
+      }).join('') + '</ul>';
+    }
+    var html = '<div class="ptitle">' + esc(last.name) + '</div>';
+    if (isSearch && other.length) { html += otherList() + '<div class="res-h"><span>Songs</span></div>'; }
+    html += '<p class="psub">' + songs.length + (songs.length === 1 ? ' song' : ' songs') + '</p>';
     html += '<div class="btn-row"><button class="btn primary" type="button" data-spplay="1"' + (songs.length ? '' : ' disabled') + '>▶ Play</button><button class="btn" type="button" data-spshuffle="1"' + (songs.length ? '' : ' disabled') + '>Shuffle</button></div>';
     html += '<div class="btn-row"><button class="btn" type="button" data-spnext="1">Play next</button><button class="btn" type="button" data-spadd="1">Add to queue</button></div>';
     if (songs.length >= 10) { html += filterBox('spSongList', 'Find a song'); }
@@ -1402,12 +1412,7 @@
       var p = spSongParts(it);
       return row('data-sptrack="' + i + '"', esc(p.title), esc(p.sub), thumbImg(it.image ? imgUrl(it.image) : ''));
     }).join('') + '</ul>';
-    if (other.length) {
-      html += '<ul class="list">' + other.map(function (it) {
-        var name = spName(it), action = /^(follow artist|add album to library)/i.test(name);
-        return row('data-sp="' + esc(it.id) + '" data-name="' + esc(name) + '" data-raw="' + esc(name) + '" data-opens="1" data-songlist="0" data-audio="0"', esc(name), '', action ? '' : thumbImg(it.image ? imgUrl(it.image) : ''), !action, action ? 'action' : '');
-      }).join('') + '</ul>';
-    }
+    if (other.length && !isSearch) { html += otherList(); }
     $('spotifyBody').innerHTML = html;
     spRestore(last);
   }
