@@ -148,6 +148,9 @@ mark { background: none; color: var(--accent); font-weight: 700; }
 .btn.stop.armed { background: var(--warn); color: var(--bg); }
 .rm { background: var(--panel); border-radius: 14px; padding: 12px; margin-bottom: 10px; border: 2px solid transparent; }
 .rm.target { border-color: var(--accent); }
+.rm.npc { border-color: var(--live, #16a34a); }
+.rm-sec { font-size: 13px; font-weight: 700; color: var(--muted); margin: 14px 2px 6px; }
+.rm-sec:first-child { margin-top: 0; }
 .rm-head { display: flex; align-items: center; gap: 10px; }
 .rm-art { width: 48px; height: 48px; border-radius: 8px; flex: none; background: var(--panel-2) center/cover no-repeat; }
 .rm-main { flex: 1; min-width: 0; background: none; border: 0; padding: 2px 0; text-align: left; }

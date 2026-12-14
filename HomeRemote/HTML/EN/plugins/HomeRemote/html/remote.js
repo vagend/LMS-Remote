@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.8.2).
+/* Home Music remote for Lyrion Music Server (version 2.8.3).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -319,6 +319,19 @@
   function renderRooms() {
     if (isDragging()) { return; }
     var playing = 0, html = '';
+    // Now Playing: one card per room or group with music in it (playing or paused); tap it for its full player.
+    var seen = {}, np = '';
+    state.players.forEach(function (p) {
+      var set = syncSet(p.id), m = set[0];
+      if (seen[m] || !hasMusic(m)) { return; }
+      seen[m] = true;
+      var st = state.status[m] || {}, song = (st.playlist_loop && st.playlist_loop[0]) || {}, title = song.title || st.current_title || '', on = st.mode === 'play';
+      np += '<section class="rm npc"><div class="rm-head"><div class="rm-art" style="background-image:url(\'' + esc(currentCover(m, 100, title)) + '\')"></div>' +
+        '<button class="rm-main" type="button" data-npgroup="' + esc(m) + '"><div class="rm-name">' + esc(listNames(set)) + '</div>' +
+        '<div class="rm-song">' + srcTag(song) + ' <b>' + esc(title) + '</b>' + (song.artist ? ' · ' + esc(song.artist) : '') + (on ? '' : ' (paused)') + '</div></button>' +
+        '<button class="icon-btn' + (on ? ' on' : '') + '" type="button" data-rpp="' + esc(m) + '" aria-label="' + (on ? 'Pause ' : 'Play ') + esc(listNames(set)) + '">' + (on ? ICONS.pause : ICONS.play) + '</button></div></section>';
+    });
+    if (np) { html += '<div class="rm-sec">Now Playing</div>' + np + '<div class="rm-sec">All rooms</div>'; }
     state.players.forEach(function (p) {
       var st = state.status[p.id] || {}, song = (st.playlist_loop && st.playlist_loop[0]) || {};
       var title = song.title || st.current_title || '', on = st.mode === 'play', set = syncSet(p.id);
@@ -386,6 +399,7 @@
       return;
     }
     if (d.rpow) { onPower(d.rpow); return; }
+    if (d.npgroup) { setTarget(syncSet(d.npgroup), true); render(); openFull(); return; }
     if (d.rpp) { var st = state.status[d.rpp] || {}; (String(st.power) === '0' ? rpc(d.rpp, ['power', '1']) : Promise.resolve()).then(function () { return rpc(d.rpp, st.mode === 'play' ? ['pause', '1'] : ['pause', '0']); }).then(function () { setTimeout(refresh, 300); }).catch(fail); return; }
     if (d.mute) { var m = !state.muted[d.mute]; state.muted[d.mute] = m; renderRooms(); rpc(d.mute, ['mixer', 'muting', m ? 1 : 0]).then(function () { toast((m ? 'Muted ' : 'Unmuted ') + nameOf(d.mute)); }).catch(fail); }
   }
