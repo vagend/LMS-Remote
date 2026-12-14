@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.8.4).
+/* Home Music remote for Lyrion Music Server (version 2.8.5).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -981,11 +981,11 @@
       '<span class="label"><div>' + title + '</div>' + (sub ? '<div class="sub">' + sub + '</div>' : '') + '</span>' + (go ? '<span class="go">&rsaquo;</span>' : '') + '</button></li>';
   }
   function thumbImg(src) { return src ? '<img class="thumb" loading="lazy" alt="" src="' + esc(src) + '" onerror="this.outerHTML=\'<span class=&quot;thumb&quot;></span>\'">' : '<span class="thumb"></span>'; }
-  // Spotify pictures: real covers and artist photos are shown as they are (artists round, as in the Spotify app).
-  // Spotty's own menu icons (served from the plugin's folder) and missing pictures become a coloured square
+  // Spotify pictures: every picture Spotify gives is shown as it is (artists round, as in the Spotify app).
+  // Only an entry with no picture at all gets a coloured square
   // in turn from a set of colours, so rows next to each other differ.
   var SP_COLORS = [['#1db954', '#0b3d20'], ['#ec4899', '#7c3aed'], ['#f97316', '#facc15'], ['#6366f1', '#0f172a'], ['#14b8a6', '#0f766e'], ['#22d3ee', '#1d4ed8'], ['#a3e635', '#15803d'], ['#f472b6', '#9f1239']];
-  function spGeneric(src) { return !src || /(^|\/)plugins\/|html\/images\//i.test(src); }
+  function spGeneric(src) { return !src; }
   var spTint = 0;  // counts generic squares on the screen being drawn, so neighbours never share a colour
   function spThumb(it, name, round, idx) {
     var src = it && it.image ? imgUrl(it.image) : '';
@@ -1085,8 +1085,12 @@
   function renderHome() {
     var q = $('q').value.trim(), rec = recentList();
     $('qClear').hidden = !q;
-    $('mRecent').innerHTML = (!q && rec.length) ? '<span class="lbl">Recent searches <button class="link" type="button" data-recentclear="1">Clear all</button></span>' +
-      rec.map(function (t) { return '<span class="rchip"><button type="button" data-recent="' + esc(t) + '">' + esc(t) + '</button><button class="rx" type="button" data-recentdel="' + esc(t) + '" aria-label="Remove ' + esc(t) + '">&times;</button></span>'; }).join('') : '';
+    // Earlier searches are only suggested while typing (ones that contain what you've typed); ✕ forgets one for good.
+    var ql = q.toLowerCase(), sug = q ? rec.filter(function (t) { var tl = t.toLowerCase(); return tl !== ql && tl.indexOf(ql) >= 0; }).slice(0, 4) : [];
+    $('mRecent').innerHTML = sug.map(function (t) {
+      return '<div class="sugg"><button type="button" class="sugg-t" data-recent="' + esc(t) + '"><span class="sugg-i" aria-hidden="true">↺</span>' + esc(t) + '</button>' +
+        '<button class="rx" type="button" data-recentdel="' + esc(t) + '" aria-label="Forget ' + esc(t) + '">&times;</button></div>';
+    }).join('');
     $('mStart').hidden = q.length >= 2;
     if (q.length < 2) { $('mResults').innerHTML = q.length === 1 ? '<p class="empty">Keep typing…</p>' : ''; }
     if (!homeLoaded) { homeLoaded = true; loadShelves(); }
@@ -1287,8 +1291,7 @@
     if (d.artistsall) { local('hr.allartists', bandsOnly() ? '1' : '0'); renderMusic(); window.scrollTo(0, 0); return; }
     if (d.back) { return mback(); }
     if (d.recent) { $('q').value = d.recent; return runSearch(); }
-    if (d.recentdel) { local('hr.recent', JSON.stringify(recentList().filter(function (x) { return x !== d.recentdel; }))); return renderHome(); }
-    if (d.recentclear) { local('hr.recent', '[]'); return renderHome(); }
+    if (d.recentdel) { local('hr.recent', JSON.stringify(recentList().filter(function (x) { return x !== d.recentdel; }))); $('q').focus(); return renderHome(); }
     if (d.album) { if (q.length >= 2) { addRecent(q); } return mpush({ type: 'album', id: d.album, name: d.name }, b); }
     if (d.artist) { if (q.length >= 2) { addRecent(q); } return mpush({ type: 'artist', id: d.artist, name: d.name }, b); }
     if (d.genre) { return mpush({ type: 'genre', id: d.genre, name: d.name }, b); }

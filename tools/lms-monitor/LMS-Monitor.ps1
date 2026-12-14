@@ -168,19 +168,41 @@ try {
   }
 }
 '@
+# Starting LMS. Windows only gives a service 30 seconds to report that it's running, and LMS often needs longer
+# (right after an update, always), so Windows gave up and LMS stayed stopped. So: try up to 3 times, wait up to
+# 3 minutes each time, write each step to the log, and raise Windows' 30-second limit to 3 minutes (that part
+# takes effect the next time stora restarts).
+$StartTemplate = @'
+$name = '__NAME__'
+$logDir = Join-Path $env:ProgramData 'LMS-Monitor'; New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+$log = Join-Path $logDir 'last-action.log'
+function Note($t) { Add-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  ' + $t) }
+$k = 'HKLM:\SYSTEM\CurrentControlSet\Control'
+$cur = (Get-ItemProperty -Path $k -Name ServicesPipeTimeout -ErrorAction SilentlyContinue).ServicesPipeTimeout
+if (-not $cur -or $cur -lt 180000) { New-ItemProperty -Path $k -Name ServicesPipeTimeout -PropertyType DWord -Value 180000 -Force | Out-Null; Note 'Windows now gives services 3 minutes to start (from the next stora restart)' }
+$ok = $false
+for ($i = 1; $i -le 3 -and -not $ok; $i++) {
+  $s = Get-Service -Name $name
+  if ($s.Status -eq 'Running') { $ok = $true; break }
+  if ($s.Status -eq 'Stopped') { try { Start-Service -Name $name -ErrorAction Stop } catch { Note ('start attempt ' + $i + ': ' + $_.Exception.Message) } }
+  try { (Get-Service -Name $name).WaitForStatus('Running', [TimeSpan]::FromSeconds(180)); $ok = $true } catch { Note ('LMS not running after attempt ' + $i); Start-Sleep -Seconds 5 }
+}
+if ($ok) { Note 'LMS started' } else { Note 'LMS did not start after 3 tries' }
+'@
+function Get-StartCommand([string]$name) { return $StartTemplate.Replace('__NAME__', $name) }
 function Get-StopCommand([string]$name, [string]$action = 'Stop') {
   return $StopTemplate.Replace('__NAME__', $name).Replace('__ACTION__', $action)
 }
 function Restart-Lms {
   if (-not $script:svcName) { Notify 'LMS Monitor' 'The Lyrion Music Server service was not found.' 'Error'; return }
-  $cmd = (Get-StopCommand $script:svcName 'Restart') + "`nStart-Service -Name '$($script:svcName)' -ErrorAction SilentlyContinue`nNote 'LMS started'"
+  $cmd = (Get-StopCommand $script:svcName 'Restart') + "`n" + (Get-StartCommand $script:svcName)
   if (Invoke-Elevated $cmd) {
     $script:userAction = $true; $script:stoppedByUser = $false; Set-State 'amber' $null; Start-Check -Force
   }
 }
 function Start-Lms {
   if (-not $script:svcName) { return }
-  if (Invoke-Elevated "Start-Service -Name '$($script:svcName)'") { $script:userAction = $true; $script:stoppedByUser = $false; Start-Check -Force }
+  if (Invoke-Elevated (Get-StartCommand $script:svcName)) { $script:userAction = $true; $script:stoppedByUser = $false; Start-Check -Force }
 }
 function Stop-Lms {
   if (-not $script:svcName) { return }
