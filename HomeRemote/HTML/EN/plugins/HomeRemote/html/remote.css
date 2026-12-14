@@ -302,6 +302,8 @@ mark { background: none; color: var(--accent); font-weight: 700; }
 .qhandle { width: 34px; height: 48px; display: grid; place-items: center; color: var(--muted); font-size: 20px; flex: none; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
 .qdel { width: 40px; height: 40px; border: 0; border-radius: 50%; background: none; color: var(--muted); font-size: 15px; flex: none; }
 .qrow.current .num { color: var(--live); }
+#spEdit .check { border-bottom: 0; padding: 8px 4px 8px 10px; font-size: 16px; }
+#spEdit .check .thumb { width: 36px; height: 36px; }
 .btn.stop.armed { background: var(--warn); color: var(--bg); }
 .wholeq { display: block; width: 100%; text-align: center; padding: 12px 0 6px; }
 .lfilter { margin: 4px 0 8px; }
