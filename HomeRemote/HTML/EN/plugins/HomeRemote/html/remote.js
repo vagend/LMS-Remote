@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.8.0).
+/* Home Music remote for Lyrion Music Server (version 2.8.1).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -1057,7 +1057,8 @@
   function renderHome() {
     var q = $('q').value.trim(), rec = recentList();
     $('qClear').hidden = !q;
-    $('mRecent').innerHTML = (!q && rec.length) ? '<span class="lbl">Recent searches</span>' + rec.map(function (t) { return '<button type="button" data-recent="' + esc(t) + '">' + esc(t) + '</button>'; }).join('') : '';
+    $('mRecent').innerHTML = (!q && rec.length) ? '<span class="lbl">Recent searches <button class="link" type="button" data-recentclear="1">Clear all</button></span>' +
+      rec.map(function (t) { return '<span class="rchip"><button type="button" data-recent="' + esc(t) + '">' + esc(t) + '</button><button class="rx" type="button" data-recentdel="' + esc(t) + '" aria-label="Remove ' + esc(t) + '">&times;</button></span>'; }).join('') : '';
     $('mStart').hidden = q.length >= 2;
     if (q.length < 2) { $('mResults').innerHTML = q.length === 1 ? '<p class="empty">Keep typing…</p>' : ''; }
     if (!homeLoaded) { homeLoaded = true; loadShelves(); }
@@ -1258,6 +1259,8 @@
     if (d.artistsall) { local('hr.allartists', bandsOnly() ? '1' : '0'); renderMusic(); window.scrollTo(0, 0); return; }
     if (d.back) { return mback(); }
     if (d.recent) { $('q').value = d.recent; return runSearch(); }
+    if (d.recentdel) { local('hr.recent', JSON.stringify(recentList().filter(function (x) { return x !== d.recentdel; }))); return renderHome(); }
+    if (d.recentclear) { local('hr.recent', '[]'); return renderHome(); }
     if (d.album) { if (q.length >= 2) { addRecent(q); } return mpush({ type: 'album', id: d.album, name: d.name }, b); }
     if (d.artist) { if (q.length >= 2) { addRecent(q); } return mpush({ type: 'artist', id: d.artist, name: d.name }, b); }
     if (d.genre) { return mpush({ type: 'genre', id: d.genre, name: d.name }, b); }
@@ -1307,7 +1310,7 @@
     }
     if (d.playlist) { return playTo([['playlistcontrol', 'cmd:load', 'playlist_id:' + d.playlist]], 'Playing ' + d.name); }
     if (d.fav) { return playTo([['favorites', 'playlist', 'play', 'item_id:' + d.fav]], 'Playing ' + d.name); }
-    if (d.spsearch) { addRecent(d.spsearch); showTab('spotify'); return spotifySearch(d.spsearch); }
+    if (d.spsearch) { addRecent(d.spsearch); state.tab = 'spotify'; render(); window.scrollTo(0, 0); return spotifySearch(d.spsearch); }
   }
 
   // ---- Spotify (through the Spotty plugin), music only ------------------------------------------------
@@ -1359,6 +1362,7 @@
       var items = all.filter(function (it) { return hidden.indexOf(spName(it)) < 0; });
       var html = '';
       items.filter(function (it) { return it.type === 'search'; }).forEach(function (it) {
+        if (!itemId) { state.spSearchId = it.id; }
         html += '<form class="sbox" data-spsearchform="' + esc(it.id) + '"><input type="search" placeholder="Search Spotify: artists, albums, songs" enterkeyhint="search" autocomplete="off" aria-label="Search Spotify"></form>';
       });
       if (key) {
@@ -1431,13 +1435,21 @@
   }
   // Search Spotify from the My Music search box: find Spotty's search entry first.
   function spotifySearch(term) {
-    var pid = spotifyPlayer(); if (!pid) { return; }
-    rpc(pid, ['spotty', 'items', 0, 50]).then(function (r) {
+    var pid = spotifyPlayer(), my = ++spSeq;
+    state.spotifyPath = [{ id: null, name: '“' + term + '”', raw: 'search', search: term }];
+    renderCrumbs(); state.spLetters = null; setLetters(null);
+    if (!pid) { $('spotifyBody').innerHTML = '<p class="empty">No rooms are connected.</p>'; return; }
+    $('spotifyBody').innerHTML = '<p class="empty">Searching Spotify for “' + esc(term) + '”…</p>';
+    var found = state.spSearchId ? Promise.resolve(state.spSearchId) : rpc(pid, ['spotty', 'items', 0, 500]).then(function (r) {
       var s = (r.loop_loop || []).filter(function (it) { return it.type === 'search'; })[0];
-      if (!s) { state.spotifyPath = []; return showSpotify(null); }
-      state.spotifyPath = [{ id: s.id, name: '“' + term + '”', raw: 'search', search: term }];
-      showSpotify(s.id, term);
-    }).catch(fail);
+      return s ? (state.spSearchId = s.id) : null;
+    });
+    found.then(function (id) {
+      if (my !== spSeq) { return; }
+      if (!id) { $('spotifyBody').innerHTML = '<p class="empty">Couldn’t find Spotify’s search. Use the search box on the Spotify screen.</p>'; return; }
+      state.spotifyPath[0].id = id;
+      showSpotify(id, term);
+    }).catch(function (e) { if (my === spSeq) { $('spotifyBody').innerHTML = '<p class="empty">Could not search Spotify: ' + esc(e.message) + '</p>'; } });
   }
   function renderCrumbs() {
     var html = '<button type="button" data-crumb="-1">Spotify</button>';
