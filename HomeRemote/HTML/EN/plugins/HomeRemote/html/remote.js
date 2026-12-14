@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.8.1).
+/* Home Music remote for Lyrion Music Server (version 2.8.2).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -966,6 +966,19 @@
       '<span class="label"><div>' + title + '</div>' + (sub ? '<div class="sub">' + sub + '</div>' : '') + '</span>' + (go ? '<span class="go">&rsaquo;</span>' : '') + '</button></li>';
   }
   function thumbImg(src) { return src ? '<img class="thumb" loading="lazy" alt="" src="' + esc(src) + '" onerror="this.outerHTML=\'<span class=&quot;thumb&quot;></span>\'">' : '<span class="thumb"></span>'; }
+  // Spotify pictures: real covers and artist photos are shown as they are (artists round, as in the Spotify app).
+  // Spotty's own menu icons (served from the plugin's folder) and missing pictures become a coloured square
+  // in turn from a set of colours, so rows next to each other differ.
+  var SP_COLORS = [['#1db954', '#0b3d20'], ['#ec4899', '#7c3aed'], ['#f97316', '#facc15'], ['#6366f1', '#0f172a'], ['#fb923c', '#b91c1c'], ['#22d3ee', '#1d4ed8'], ['#a3e635', '#15803d'], ['#f472b6', '#9f1239']];
+  function spGeneric(src) { return !src || /(^|\/)plugins\/|html\/images\//i.test(src); }
+  var spTint = 0;  // counts generic squares on the screen being drawn, so neighbours never share a colour
+  function spThumb(it, name, round) {
+    var src = it && it.image ? imgUrl(it.image) : '';
+    if (!spGeneric(src)) { return '<img class="thumb' + (round ? ' round' : '') + '" loading="lazy" alt="" src="' + esc(src) + '" onerror="this.outerHTML=\'<span class=&quot;thumb&quot;></span>\'">'; }
+    var c = SP_COLORS[(spTint++) % SP_COLORS.length];
+    return '<span class="thumb' + (round ? ' round' : '') + '" style="background:linear-gradient(135deg,' + c[0] + ',' + c[1] + ')"></span>';
+  }
+  function spArtistList(last) { return !!last && /artist/i.test(last.raw || '') && !/radio/i.test(last.raw || ''); }
   function letterOf(s) { var k = String(s || '#').charAt(0).toUpperCase(); return /[A-Z]/.test(k) ? k : '#'; }
   function setLetters(letters) {
     var bar = $('letters');
@@ -1375,7 +1388,7 @@
         letters = [];
       }
       html += '<ul class="list" id="spList">';
-      var lastL = null;
+      var lastL = null; spTint = 0;
       rows.forEach(function (it) {
         var name = spName(it);
         if (!itemId && SPOTIFY_RENAME[name]) { name = SPOTIFY_RENAME[name]; }
@@ -1385,7 +1398,7 @@
         var song = spIsSong(it), songsList = spIsList(it), opens = (it.hasitems && !it.isaudio) || action;
         var parts = song ? spSongParts(it) : null;
         html += row('data-sp="' + esc(it.id) + '" data-name="' + esc(name) + '" data-raw="' + esc(spName(it)) + '" data-opens="' + (opens ? 1 : 0) + '" data-songlist="' + (songsList ? 1 : 0) + '" data-audio="' + (song ? 1 : 0) + '"',
-          esc(parts ? parts.title : name), parts ? esc(parts.sub) : '', action ? '' : thumbImg(it.image ? imgUrl(it.image) : ''), (opens || songsList) && !action, action ? 'action' : '');
+          esc(parts ? parts.title : name), parts ? esc(parts.sub) : '', action ? '' : spThumb(it, name, !song && spArtistList(last)), (opens || songsList) && !action, action ? 'action' : '');
       });
       $('spotifyBody').innerHTML = html + '</ul>';
       state.spLetters = letters && letters.length > 3 ? letters : null;
@@ -1397,13 +1410,13 @@
   function renderSpSongs(last, all) {
     var songs = all.filter(spIsSong);
     var other = all.filter(function (it) { return !spIsSong(it) && it.type !== 'search' && it.type !== 'text' && it.type !== 'textarea'; });
-    state.spSongs = songs;
+    state.spSongs = songs; spTint = 0;
     // Search results: Artists, Albums, Playlists... first, then the songs, so you don't scroll past every song.
     var isSearch = last.raw === 'search';
     function otherList() {
       return '<ul class="list">' + other.map(function (it) {
         var name = spName(it), action = /^(follow artist|add album to library)/i.test(name);
-        return row('data-sp="' + esc(it.id) + '" data-name="' + esc(name) + '" data-raw="' + esc(name) + '" data-opens="1" data-songlist="0" data-audio="0"', esc(name), '', action ? '' : thumbImg(it.image ? imgUrl(it.image) : ''), !action, action ? 'action' : '');
+        return row('data-sp="' + esc(it.id) + '" data-name="' + esc(name) + '" data-raw="' + esc(name) + '" data-opens="1" data-songlist="0" data-audio="0"', esc(name), '', action ? '' : spThumb(it, name, false), !action, action ? 'action' : '');
       }).join('') + '</ul>';
     }
     var html = '<div class="ptitle">' + esc(last.name) + '</div>';
@@ -1414,7 +1427,7 @@
     if (songs.length >= 10) { html += filterBox('spSongList', 'Find a song'); }
     html += '<ul class="list" id="spSongList">' + songs.map(function (it, i) {
       var p = spSongParts(it);
-      return row('data-sptrack="' + i + '"', esc(p.title), esc(p.sub), thumbImg(it.image ? imgUrl(it.image) : ''));
+      return row('data-sptrack="' + i + '"', esc(p.title), esc(p.sub), spThumb(it, p.title, false));
     }).join('') + '</ul>';
     if (other.length && !isSearch) { html += otherList(); }
     $('spotifyBody').innerHTML = html;
