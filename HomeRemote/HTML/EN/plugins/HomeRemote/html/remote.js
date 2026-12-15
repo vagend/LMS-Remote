@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.8.7).
+/* Home Music remote for Lyrion Music Server (version 2.8.8).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -46,7 +46,7 @@
     return rpc('', ['pref', LYRTAP_PREF, '?']).then(function (r) { lyrTap = String(r._p2) === '1'; }).catch(function () { /* optional */ })
       .then(function () { $('fLyrScroll').classList.toggle('tapjump', lyrTap); });
   }
-  var SPOTIFY_HIDE = /podcast|episode|audiobook|\bshows?\b|transfer playback|^account$/i;
+  var SPOTIFY_HIDE = /podcast|episode|audiobook|\bshows?\b|transfer playback|^account$|^users?$|^profiles?$/i;
   var SPOTIFY_RENAME = { 'Albums': 'Your albums', 'Artists': 'Artists you follow', 'Playlists': 'Your playlists',
     'Songs': 'Liked songs', 'Home': 'Spotify home (made for you)', 'Top Tracks': 'Top tracks chart' };
 
@@ -1427,7 +1427,10 @@
     return null;
   }
   // Lists of playlists or albums get a search box and the A to Z bar.
-  function spIsCollection(last) { return !!last && !last.songs && /playlist|^albums$|^artists$/i.test(last.raw || ''); }
+  // Your own lists (playlists, albums, followed artists) are sorted A to Z. Search results are not: Spotify's own
+  // order puts the best match first (Megadeth before AC/DC when you search "megadeth").
+  function spUnderSearch() { return state.spotifyPath.some(function (c) { return c.raw === 'search'; }); }
+  function spIsCollection(last) { return !!last && !last.songs && !spUnderSearch() && /playlist|^albums$|^artists$/i.test(last.raw || ''); }
   function showSpotify(itemId, search) {
     var extra = [], my = ++spSeq, last = state.spotifyPath[state.spotifyPath.length - 1];
     if (itemId) { extra.push('item_id:' + itemId); }
