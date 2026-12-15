@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.8.6).
+/* Home Music remote for Lyrion Music Server (version 2.8.7).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -985,7 +985,29 @@
   // Only an entry with no picture at all gets a coloured square
   // in turn from a set of colours, so rows next to each other differ.
   var SP_COLORS = [['#1db954', '#0b3d20'], ['#ec4899', '#7c3aed'], ['#f97316', '#facc15'], ['#6366f1', '#0f172a'], ['#14b8a6', '#0f766e'], ['#22d3ee', '#1d4ed8'], ['#a3e635', '#15803d'], ['#f472b6', '#9f1239']];
-  function spGeneric(src) { return !src; }
+  function spGeneric(src) { return !src || /\/html\/images\//i.test(src); }
+  // A folder with no picture of its own (or only Spotty's grey icon) shows the first real cover found inside it.
+  var spPics = {};
+  function spFolderThumb(it, name, idx) {
+    var src = it && it.image ? imgUrl(it.image) : '';
+    if (!spGeneric(src)) { return spThumb(it, name, false, idx); }
+    var c = SP_COLORS[(idx >= 0 ? idx : 0) % SP_COLORS.length], pic = spPics[it.id];
+    return '<span class="thumb" data-spfill="' + esc(it.id) + '" style="' + (pic ? 'background-image:url(\'' + esc(pic) + '\')' : 'background:linear-gradient(135deg,' + c[0] + ',' + c[1] + ')') + '"></span>';
+  }
+  function spFillPics(pid, my) {
+    var els = Array.prototype.slice.call($('spotifyBody').querySelectorAll('[data-spfill]')).filter(function (el) { return !spPics[el.dataset.spfill]; }).slice(0, 12);
+    els.reduce(function (p, el) {
+      return p.then(function () {
+        if (my !== spSeq) { return; }
+        return rpc(pid, ['spotty', 'items', 0, 10, 'item_id:' + el.dataset.spfill]).then(function (r) {
+          var hit = (r.loop_loop || []).filter(function (x) { return x.image && !spGeneric(imgUrl(x.image)); })[0];
+          if (!hit) { return; }
+          spPics[el.dataset.spfill] = imgUrl(hit.image);
+          el.style.background = ''; el.style.backgroundImage = 'url(\'' + imgUrl(hit.image).replace(/'/g, '%27') + '\')';
+        }).catch(function () { });
+      });
+    }, Promise.resolve());
+  }
   var spTint = 0;  // counts generic squares on the screen being drawn, so neighbours never share a colour
   function spThumb(it, name, round, idx) {
     var src = it && it.image ? imgUrl(it.image) : '';
@@ -1467,12 +1489,13 @@
         var song = spIsSong(it), songsList = spIsList(it), opens = (it.hasitems && !it.isaudio) || action;
         var parts = song ? spSongParts(it) : null;
         html += row('data-sp="' + esc(it.id) + '" data-name="' + esc(name) + '" data-raw="' + esc(spName(it)) + '" data-opens="' + (opens ? 1 : 0) + '" data-songlist="' + (songsList ? 1 : 0) + '" data-audio="' + (song ? 1 : 0) + '"',
-          esc(parts ? parts.title : name), parts ? esc(parts.sub) : '', action ? '' : (!itemId || (last && last.raw === 'search') ? spMenuIcon(spName(it) + ' ' + name, all.indexOf(it)) : spThumb(it, name, !song && spArtistList(last), all.indexOf(it))), (opens || songsList) && !action, action ? 'action' : '');
+          esc(parts ? parts.title : name), parts ? esc(parts.sub) : '', action ? '' : (opens && !song ? (spArtistList(last) ? spThumb(it, name, true, all.indexOf(it)) : spFolderThumb(it, name, all.indexOf(it))) : spThumb(it, name, !song && spArtistList(last), all.indexOf(it))), (opens || songsList) && !action, action ? 'action' : '');
       });
       $('spotifyBody').innerHTML = html + '</ul>';
       state.spLetters = letters && letters.length > 3 ? letters : null;
       setLetters(state.spLetters);
       spRestore(last);
+      spFillPics(pid, my);
     }).catch(function (e) { if (my === spSeq) { $('spotifyBody').innerHTML = '<p class="empty">Could not load Spotify: ' + esc(e.message) + '</p>'; } });
   }
   // A playlist or album: Play, Shuffle, and the songs (tap one to play the list from there).
@@ -1485,7 +1508,7 @@
     function otherList() {
       return '<ul class="list">' + other.map(function (it) {
         var name = spName(it), action = /^(follow artist|add album to library)/i.test(name);
-        return row('data-sp="' + esc(it.id) + '" data-name="' + esc(name) + '" data-raw="' + esc(name) + '" data-opens="1" data-songlist="0" data-audio="0"', esc(name), '', action ? '' : (isSearch ? spMenuIcon(name, all.indexOf(it)) : spThumb(it, name, false)), !action, action ? 'action' : '');
+        return row('data-sp="' + esc(it.id) + '" data-name="' + esc(name) + '" data-raw="' + esc(name) + '" data-opens="1" data-songlist="0" data-audio="0"', esc(name), '', action ? '' : spFolderThumb(it, name, all.indexOf(it)), !action, action ? 'action' : '');
       }).join('') + '</ul>';
     }
     var html = '<div class="ptitle">' + esc(last.name) + '</div>';
@@ -1501,6 +1524,7 @@
     if (other.length && !isSearch) { html += otherList(); }
     $('spotifyBody').innerHTML = html;
     spRestore(last);
+    spFillPics(spotifyPlayer(), spSeq);
   }
   function spRestore(last) {
     var h = last || state.spRoot;
@@ -1513,7 +1537,7 @@
     html += '<ul class="list dlist" id="spEdit">' + rows.map(function (it, i) {
       var name = spName(it), shown = (key === 'main' && SPOTIFY_RENAME[name]) || name;
       return '<li class="qrow"><label class="check qmain"><input type="checkbox" value="' + esc(name) + '" id="sph-' + i + '"' + (hidden.indexOf(name) < 0 ? ' checked' : '') + '> ' +
-        (key === 'main' ? spMenuIcon(name + ' ' + shown, all.indexOf(it)) : spThumb(it, name, false, all.indexOf(it))) + ' <span>' + esc(shown) + '</span></label><span class="qhandle" data-spdrag="' + i + '" aria-label="Drag to move">≡</span></li>';
+        spFolderThumb(it, name, all.indexOf(it)) + ' <span>' + esc(shown) + '</span></label><span class="qhandle" data-spdrag="' + i + '" aria-label="Drag to move">≡</span></li>';
     }).join('') + '</ul>';
     $('spotifyBody').innerHTML = html;
   }
@@ -1573,9 +1597,11 @@
     if (!d.sp) { return; }
     if (d.opens === '1' || d.songlist === '1') {
       (last || state.spRoot).spot = spotOf(b);
-      state.spotifyPath.push({ id: d.sp, name: d.name, raw: d.raw, search: search, songs: d.songlist === '1' });
+      // The ids under a search already carry the search words (LMS puts them in the id); sending the search again
+      // made LMS run it afresh and open the wrong lists (followed artists, another band's albums).
+      state.spotifyPath.push({ id: d.sp, name: d.name, raw: d.raw, search: null, songs: d.songlist === '1' });
       window.scrollTo(0, 0);
-      return showSpotify(d.sp, search);
+      return showSpotify(d.sp, null);
     }
     if (d.audio === '1') { playTo([spCmd(d.sp)], 'Playing ' + spSongParts({ name: d.raw }).title); }
   }
