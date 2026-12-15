@@ -77,6 +77,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .row.playing .label div:first-child { color: var(--live); font-weight: 600; }
 .row.action .label div { color: var(--accent); font-weight: 600; }
 .thumb { width: 44px; height: 44px; border-radius: 8px; flex: none; background: var(--panel-2) center/cover no-repeat; object-fit: cover; }
+.thumb.spicon { display: grid; place-items: center; }
+.thumb.spicon svg { width: 24px; height: 24px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .thumb.round { border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 13px; color: var(--muted); }
 .crumbs { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 8px; }
 .crumbs button, .back { background: var(--panel-2); border: 0; border-radius: 999px; padding: 7px 14px; font-size: 14px; }
