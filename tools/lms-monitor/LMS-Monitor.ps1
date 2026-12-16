@@ -370,7 +370,10 @@ function Update-Monitor {
     if ($go -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     Copy-Item -LiteralPath $me -Destination ($me + '.bak') -Force
     Copy-Item -LiteralPath $tmp -Destination $me -Force
-    Note 'Monitor updated from GitHub (old version kept as LMS-Monitor.ps1.bak)'
+    try {   # a line in the monitor's log (Note only exists inside the Start/Stop scripts, so write it directly)
+      $logDir = Join-Path $env:ProgramData 'LMS-Monitor'; New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+      Add-Content -LiteralPath (Join-Path $logDir 'last-action.log') -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  Monitor updated from GitHub (old version kept as LMS-Monitor.ps1.bak)')
+    } catch { }
     # start the new copy a few seconds after this one has closed (only one copy may run at a time)
     $cmd = "Start-Sleep -Seconds 4; Start-Process -FilePath (Join-Path `$env:WINDIR 'System32\wscript.exe') -ArgumentList '""$Launcher""'"
     $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))   # avoids Windows stripping the quotes
