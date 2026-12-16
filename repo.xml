@@ -12,12 +12,12 @@
     <plugins>
         <plugin
             name="HomeRemote"
-            version="2.8.8"
+            version="2.8.9"
             target="unix|mac|windows"
             minTarget="8.0"
             maxTarget="*"
-            sha="8c8fe0ae5a1b512baf8a489ccfee60c24c2d4dff"
-            url="https://raw.githubusercontent.com/vagend/LMS-Remote/main/HomeRemote-2.8.8.zip"
+            sha="0bafaa004732efcdd8f51532f2fcfd837090cc8d"
+            url="https://raw.githubusercontent.com/vagend/LMS-Remote/main/HomeRemote-2.8.9.zip"
             category="tools"
             creator="Home"
         >

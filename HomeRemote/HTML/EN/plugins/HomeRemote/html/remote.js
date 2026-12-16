@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.8.8).
+/* Home Music remote for Lyrion Music Server (version 2.8.9).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -1270,12 +1270,12 @@
     if (top.type === 'artist') {
       return Promise.all([
         rpc('', ['albums', 0, 500, 'artist_id:' + top.id, 'tags:lajEy', 'sort:yearalbum']),
-        rpc('', ['titles', 0, 2000, 'artist_id:' + top.id, 'tags:alu', 'sort:albumtrack'])
+        rpc('', ['titles', 0, 2000, 'artist_id:' + top.id, 'tags:alud', 'sort:albumtrack'])
       ]).then(function (r) {
         var albums = (r[0].albums_loop || []).filter(function (a) { return !isSpotify(a.extid); });
         var songs = (r[1].titles_loop || []).filter(function (t) { return !isSpotify(t.url); });
         top.ids = songs.map(function (t) { return t.id; });
-        var html = '<div class="ptitle">' + esc(top.name) + '</div><p class="psub">' + albums.length + (albums.length === 1 ? ' album' : ' albums') + ' · ' + songs.length + ' songs</p>';
+        var html = '<div class="ptitle">' + esc(top.name) + '</div><p class="psub">' + albums.length + (albums.length === 1 ? ' album' : ' albums') + ' · ' + songs.length + ' songs' + withTime(songs) + '</p>';
         html += '<div class="btn-row"><button class="btn primary" type="button" data-songs="0">▶ Play all</button><button class="btn" type="button" data-songsshuffle="1">Shuffle</button></div>';
         html += '<div class="res-h"><span>Albums</span></div><div class="grid">' + albums.map(function (a) { return albCard(a, 'gridalb'); }).join('') + '</div>';
         html += '<div class="res-h"><span>All songs</span><span>tap to play</span></div><ul class="list">' + songs.map(function (t, i) { return row('data-songs="' + i + '"', esc(t.title), esc(t.album || '')); }).join('') + '</ul>';
@@ -1296,7 +1296,7 @@
       }).catch(failed);
     }
     if (top.type === 'playlist') {
-      return rpc('', ['playlists', 'tracks', 0, BIG, 'playlist_id:' + top.id, 'tags:alu']).then(function (r) {
+      return rpc('', ['playlists', 'tracks', 0, BIG, 'playlist_id:' + top.id, 'tags:alud']).then(function (r) {
         var t = r.playlisttracks_loop || [];
         top.tracks = t;
         if (top.editing) {
@@ -1308,7 +1308,7 @@
           }).join('') + '</ul>';
           return done(eh);
         }
-        var html = '<div class="ptitle">' + esc(top.name) + '</div><p class="psub">' + t.length + (t.length === 1 ? ' song' : ' songs') + ' · <button class="link" type="button" data-pledit="1">Edit playlist</button></p>';
+        var html = '<div class="ptitle">' + esc(top.name) + '</div><p class="psub">' + t.length + (t.length === 1 ? ' song' : ' songs') + withTime(t) + ' · <button class="link" type="button" data-pledit="1">Edit playlist</button></p>';
         html += '<div class="btn-row"><button class="btn primary" type="button" data-plplay="1">▶ Play</button><button class="btn" type="button" data-plshuffle="1">Shuffle</button></div>';
         html += '<div class="btn-row"><button class="btn" type="button" data-plnext="1">Play next</button><button class="btn" type="button" data-pladd="1">Add to queue</button></div>';
         if (t.length >= 10) { html += filterBox('plSongs', 'Find a song in this playlist'); }
@@ -1317,9 +1317,9 @@
       }).catch(failed);
     }
     if (top.type === 'album') {
-      return rpc('', ['titles', 0, 500, 'album_id:' + top.id, 'tags:alJ', 'sort:tracknum']).then(function (r) {
+      return rpc('', ['titles', 0, 500, 'album_id:' + top.id, 'tags:alJd', 'sort:tracknum']).then(function (r) {
         var t = r.titles_loop || [], first = t[0] || {};
-        var html = '<div class="album-head"><div class="cover" style="' + (first.artwork_track_id ? 'background-image:url(\'' + esc(cover(first.artwork_track_id, 300)) + '\')' : '') + '"></div><div><div class="t">' + esc(top.name) + '</div><div class="s">' + esc(first.artist || '') + '</div></div></div>';
+        var html = '<div class="album-head"><div class="cover" style="' + (first.artwork_track_id ? 'background-image:url(\'' + esc(cover(first.artwork_track_id, 300)) + '\')' : '') + '"></div><div><div class="t">' + esc(top.name) + '</div><div class="s">' + esc(first.artist || '') + '</div><div class="s">' + t.length + (t.length === 1 ? ' song' : ' songs') + withTime(t) + '</div></div></div>';
         html += '<div class="btn-row"><button class="btn primary" type="button" data-albumplay="0">▶ Play album</button></div>';
         html += '<div class="btn-row"><button class="btn" type="button" data-albumnext="1">Play next</button><button class="btn" type="button" data-albumadd="1">Add to queue</button></div>';
         html += '<div class="btn-row"><button class="btn" type="button" data-albumtopl="1">Add to playlist…</button></div><ul class="list">';
@@ -1329,6 +1329,13 @@
     }
   }
 
+  // How long it plays: "45 min", "1 hr 12 min" (songs without a known length are left out).
+  function totalTime(secs) {
+    var m = Math.round((Number(secs) || 0) / 60); if (m < 1) { return ''; }
+    return m < 60 ? m + ' min' : Math.floor(m / 60) + ' hr' + (m % 60 ? ' ' + (m % 60) + ' min' : '');
+  }
+  function sumDur(list) { return list.reduce(function (a, t) { return a + (Number(t.duration) || 0); }, 0); }
+  function withTime(list) { var t = totalTime(sumDur(list)); return t ? ' · ' + t : ''; }
   function playSongIds(ids, index, shuffle, label) {
     if (!ids || !ids.length) { return; }
     playTo([['playlistcontrol', 'cmd:load', 'track_id:' + ids.join(','), 'play_index:' + index], ['playlist', 'shuffle', shuffle ? 1 : 0]], label || 'Playing');
@@ -1439,7 +1446,7 @@
     var pid = spotifyPlayer();
     if (!pid) { $('spotifyBody').innerHTML = '<p class="empty">No rooms are connected.</p>'; return; }
     $('spotifyBody').innerHTML = '<p class="empty">Loading…</p>';
-    Promise.all([rpc(pid, ['spotty', 'items', 0, 500].concat(extra)), state.spHidden ? null : loadSpHidden()]).then(function (res) {
+    Promise.all([rpc(pid, ['spotty', 'items', 0, 500, 'want_url:1'].concat(extra)), state.spHidden ? null : loadSpHidden()]).then(function (res) {
       if (my !== spSeq) { return; }
       var r = res[0];
       var all = (r.loop_loop || []).filter(function (it) { return !SPOTIFY_HIDE.test(spName(it)); });
@@ -1516,7 +1523,7 @@
     }
     var html = '<div class="ptitle">' + esc(last.name) + '</div>';
     if (isSearch && other.length) { html += otherList() + '<div class="res-h"><span>Songs</span></div>'; }
-    html += '<p class="psub">' + songs.length + (songs.length === 1 ? ' song' : ' songs') + '</p>';
+    html += '<p class="psub">' + songs.length + (songs.length === 1 ? ' song' : ' songs') + '<span id="spTime"></span></p>';
     html += '<div class="btn-row"><button class="btn primary" type="button" data-spplay="1"' + (songs.length ? '' : ' disabled') + '>▶ Play</button><button class="btn" type="button" data-spshuffle="1"' + (songs.length ? '' : ' disabled') + '>Shuffle</button></div>';
     html += '<div class="btn-row"><button class="btn" type="button" data-spnext="1">Play next</button><button class="btn" type="button" data-spadd="1">Add to queue</button></div>';
     if (songs.length >= 10) { html += filterBox('spSongList', 'Find a song'); }
@@ -1528,6 +1535,28 @@
     $('spotifyBody').innerHTML = html;
     spRestore(last);
     spFillPics(spotifyPlayer(), spSeq);
+    spTotalTime(songs, spSeq);
+  }
+  // Spotify songs' lengths come from LMS (songinfo on each song's spotify: address), a few at a time; the total is
+  // shown once most of them are known (about, if some are missing).
+  function spTotalTime(songs, my) {
+    var urls = songs.map(function (it) { return it.url; }).filter(function (u) { return u && !/^https?:/.test(u); }).slice(0, 200);
+    if (!urls.length) { return; }
+    var secs = 0, known = 0, i = 0;
+    function show() {
+      if (my !== spSeq || !$('spTime')) { return; }
+      var t = known >= Math.ceil(urls.length * 0.8) ? totalTime(secs * urls.length / known) : '';
+      $('spTime').textContent = t ? ' · ' + (known < urls.length || urls.length < songs.length ? 'about ' : '') + t : '';
+    }
+    function next() {
+      if (my !== spSeq || i >= urls.length) { return Promise.resolve(); }
+      var u = urls[i++];
+      return rpc('', ['songinfo', 0, 20, 'url:' + u, 'tags:d']).then(function (r) {
+        var d = (r.songinfo_loop || []).reduce(function (a, x) { return a || Number(x.duration) || 0; }, 0);
+        if (d > 0) { secs += d; known++; }
+      }).catch(function () { }).then(next);
+    }
+    Promise.all([next(), next(), next(), next()]).then(show);
   }
   function spRestore(last) {
     var h = last || state.spRoot;
