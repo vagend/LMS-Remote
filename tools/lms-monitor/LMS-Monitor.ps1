@@ -23,6 +23,7 @@ if (-not $script:mutex.WaitOne(0)) { exit }
 $Port = 9000
 $CheckEverySec = 10
 $HungAfterSec = 180
+$MonitorVersion = '2026.12.21'   # shown at the bottom of the menu; change with every monitor update
 $WebUrl = "http://localhost:$Port/"
 # Long addresses only: the remote has no server-side code (no /remote or /tv short addresses) since 2.6.2
 $RemoteUrl = "http://localhost:$Port/plugins/HomeRemote/html/index.html"
@@ -415,6 +416,7 @@ $miBoot = New-Object System.Windows.Forms.ToolStripMenuItem 'Start this monitor 
 $miBoot.Add_Click({ Set-StartWithWindows (-not $miBoot.Checked) })
 [void]$menu.Items.Add($miBoot)
 [void]$menu.Items.Add('-')
+$miVer = $menu.Items.Add('LMS Monitor version ' + $MonitorVersion); $miVer.Enabled = $false
 $miExit = $menu.Items.Add('Exit monitor'); $miExit.Add_Click({ $tray.Visible = $false; [System.Windows.Forms.Application]::Exit() })
 $menu.Add_Opening({
   $miAuto.Checked = Test-AutoRestart
@@ -444,7 +446,7 @@ function Set-State([string]$new, $info) {
   $tray.Icon = $(if ($new -eq 'red' -and $script:stoppedByUser) { $Icons.grey } else { $Icons[$new] })
   if ($new -eq 'green') { $script:stoppedByUser = $false }
   $text = switch ($new) {
-    'green' { 'LMS is running' + $(if ($info) { ' · ' + $info.Players + ' rooms' + $(if ($info.Scanning) { ' · scanning music' } else { '' }) + $(if ($info.NewPlugins -or $info.NewVersion) { ' · updates' } else { '' }) } else { '' }) }
+    'green' { 'LMS is running' + $(if ($info) { ' - ' + $info.Players + ' rooms' + $(if ($info.Scanning) { ' - scanning music' } else { '' }) + $(if ($info.NewPlugins -or $info.NewVersion) { ' - updates' } else { '' }) } else { '' }) }
     'amber' { $(if ($script:stoppedByUser) { 'LMS is stopping' } else { 'LMS is starting or not answering' }) }
     'red'   { $(if ($info -and -not $info.Found) { 'LMS service not found' } elseif ($script:stoppedByUser) { 'LMS is stopped (by you)' } else { 'LMS is stopped' }) }
   }
