@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.9.0).
+/* Home Music remote for Lyrion Music Server (version 2.9.1).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -206,7 +206,7 @@
     var together = rooms.length > 0 && sameMembers(set, rooms);
     var master = together ? set[0] : rooms[0];
     var saved = rooms.length > 1 ? setFor(rooms) : null;
-    return { rooms: rooms, master: master, live: together && hasMusic(master), name: rooms.length ? (saved ? saved.name : listNames(rooms)) : 'No room picked' };
+    return { rooms: rooms, master: master, together: together, live: together && hasMusic(master), name: rooms.length ? (saved ? saved.name : listNames(rooms)) : 'No room picked' };
   }
   // Keep a following target in step with what the other phone did: rooms that joined our music are added,
   // rooms that were taken away to play something else are dropped.
@@ -608,10 +608,13 @@
   }
 
   // ---- Now-playing bar and full player -------------------------------------------------------------
+  // The Play to rooms' status for the now-playing bar and full player. Also while LMS reports "stop" with songs
+  // still queued (it does that while starting, buffering or restarting a song), so the buttons stay usable.
   function npStatus() {
-    var info = targetInfo();
-    if (!info.rooms.length || !info.live) { return { info: info, st: null }; }
-    return { info: info, st: state.status[info.master] || null };
+    var info = targetInfo(), st = info.master ? state.status[info.master] : null;
+    if (!info.rooms.length || !st) { return { info: info, st: null }; }
+    if (info.live || (info.together && Number(st.playlist_tracks) > 0 && st.playlist_loop && st.playlist_loop.length)) { return { info: info, st: st }; }
+    return { info: info, st: null };
   }
   // Where the music comes from: LMS gives each song's address; Spotify songs start with spotify:
   function sourceOf(song) { var u = String((song && song.url) || ''); return !u ? '' : (/^spotify:/i.test(u) ? 'spotify' : 'mine'); }
@@ -750,9 +753,16 @@
     state.full.pos = t; state.full.at = Date.now(); lyr.idx = -2;
     cmdTarget(['time', Math.max(0, t - 0.2)]);
   }
+  // Sends to the Play to rooms' master even while LMS is between states (starting, buffering or restarting a
+  // song reports "stop"): the buttons used to do nothing until the music was actually playing.
+  function playPauseTarget() {
+    var n = npStatus(), st = n.st || (n.info.master && state.status[n.info.master]);
+    if (st) { cmdTarget(st.mode === 'play' ? ['pause', '1'] : (st.mode === 'pause' ? ['pause', '0'] : ['play'])); }
+  }
   function cmdTarget(cmd, after) {
-    var n = npStatus(); if (!n.st) { return; }
-    rpc(n.info.master, cmd).then(function () { if (after) { after(); } setTimeout(function () { refresh().then(function () { syncPos(); loadQueue(); }); }, 350); }).catch(fail);
+    var n = npStatus(), m = n.info.master, st = m && state.status[m];
+    if (!m || !(n.st || (st && Number(st.playlist_tracks) > 0))) { return; }
+    rpc(m, cmd).then(function () { if (after) { after(); } setTimeout(function () { refresh().then(function () { syncPos(); loadQueue(); }); }, 350); }).catch(fail);
   }
 
   // ---- Add songs to one of your playlists (saved on stora) -----------------------------------------------------
@@ -2010,7 +2020,7 @@
     // now-playing bar and full player
     $('npInfo').addEventListener('click', function () { if (npStatus().st) { openFull(); } else { openChooser(); } });
     $('npArt').addEventListener('click', openFull);
-    $('npPlay').addEventListener('click', function () { var n = npStatus(); if (n.st) { cmdTarget(n.st.mode === 'play' ? ['pause', '1'] : (n.st.mode === 'pause' ? ['pause', '0'] : ['play'])); } });
+    $('npPlay').addEventListener('click', playPauseTarget);
     $('npNext').addEventListener('click', function () { cmdTarget(['playlist', 'index', '+1']); });
     $('fullClose').addEventListener('click', closeFull);
     // Mute shortcut: the speaker icon left of the full player's volume mutes every room playing here; tap again to unmute.
@@ -2021,7 +2031,7 @@
       renderFull();
       Promise.all(rooms.map(function (id) { return rpc(id, ['mixer', 'muting', mute ? 1 : 0]); })).then(function () { setTimeout(refresh, 300); }).catch(fail);
     });
-    $('fPlay').addEventListener('click', function () { var n = npStatus(); if (n.st) { cmdTarget(n.st.mode === 'play' ? ['pause', '1'] : (n.st.mode === 'pause' ? ['pause', '0'] : ['play'])); } });
+    $('fPlay').addEventListener('click', playPauseTarget);
     $('fNext').addEventListener('click', function () { cmdTarget(['playlist', 'index', '+1']); });
     $('fPrev').addEventListener('click', function () { cmdTarget(state.full.pos > 3 ? ['time', 0] : ['playlist', 'index', '-1']); });
     // Shuffle: off -> songs -> whole albums in random order -> off
