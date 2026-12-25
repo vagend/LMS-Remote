@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.8.9).
+/* Home Music remote for Lyrion Music Server (version 2.9.0).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -1871,10 +1871,63 @@
     renderFull();
   }
   // Light refresh for the poll: don't rebuild music lists, just the live parts.
+  // ---- Lock screen controls (this phone only, switched on in the full player) --------------------------------
+  // iPhones only show music controls on the lock screen for a page that is itself playing sound, so the remote
+  // plays a silent loop and tells the phone what the house is playing (title, artist, cover). The lock screen's
+  // play/pause, next and previous then control the Play to rooms. The phone's volume buttons still only change
+  // the phone's own (silent) volume. Turning it on pauses other sound on this phone, such as a podcast.
+  var lock = { on: false, audio: null, key: '' };
+  function silentWav() {
+    var n = 8000, b = new Uint8Array(44 + n), dv = new DataView(b.buffer), w = function (o, t) { for (var i = 0; i < t.length; i++) { b[o + i] = t.charCodeAt(i); } };
+    w(0, 'RIFF'); dv.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, 8000, true); dv.setUint32(28, 8000, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); w(36, 'data'); dv.setUint32(40, n, true);
+    for (var i = 44; i < b.length; i++) { b[i] = 128; }
+    var s = ''; for (var j = 0; j < b.length; j++) { s += String.fromCharCode(b[j]); }
+    return 'data:audio/wav;base64,' + btoa(s);
+  }
+  function lockAction(cmd) { return function () { cmdTarget(cmd); }; }
+  function lockStart(quiet) {
+    if (!('mediaSession' in navigator)) { toast('This phone doesn\'t support lock screen controls for web pages.', true); return; }
+    if (!lock.audio) { lock.audio = new Audio(silentWav()); lock.audio.loop = true; lock.audio.setAttribute('playsinline', ''); }
+    lock.audio.play().then(function () {
+      lock.on = true; local('hr.lockctl', '1');
+      var ms = navigator.mediaSession;
+      try {
+        ms.setActionHandler('play', function () { if (lock.audio) { lock.audio.play().catch(function () { }); } cmdTarget(['pause', '0']); });
+        ms.setActionHandler('pause', function () { if (lock.audio) { lock.audio.pause(); } cmdTarget(['pause', '1']); });
+        ms.setActionHandler('nexttrack', lockAction(['playlist', 'index', '+1']));
+        ms.setActionHandler('previoustrack', lockAction(['playlist', 'index', '-1']));
+      } catch (e) { /* older phones: only some buttons */ }
+      lock.key = ''; lockUpdate(); renderLockBtn();
+      if (!quiet) { toast('Lock screen controls on for this phone'); }
+    }).catch(function () { if (!quiet) { toast('The phone didn\'t allow it. Tap the button again.', true); } });
+  }
+  function lockStop() {
+    lock.on = false; local('hr.lockctl', '0');
+    if (lock.audio) { lock.audio.pause(); }
+    try { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } catch (e) { }
+    renderLockBtn();
+  }
+  function lockUpdate() {
+    if (!lock.on || !('mediaSession' in navigator)) { return; }
+    var n = npStatus(), st = n.st, song = (st && st.playlist_loop && st.playlist_loop[0]) || {};
+    var title = song.title || (st && st.current_title) || 'Nothing playing', playing = !!st && st.mode === 'play';
+    var key = [title, song.artist, song.album, n.info.name].join('|');
+    if (key !== lock.key && window.MediaMetadata) {
+      lock.key = key;
+      var art = st ? location.origin + currentCover(n.info.master, 300, title) : '';
+      navigator.mediaSession.metadata = new MediaMetadata({ title: title, artist: [song.artist, n.info.name].filter(Boolean).join(' · '), album: song.album || '', artwork: art ? [{ src: art, sizes: '300x300', type: 'image/jpeg' }] : [] });
+    }
+    navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
+    if (lock.audio) { if (playing && lock.audio.paused) { lock.audio.play().catch(function () { }); } else if (!playing && !lock.audio.paused) { lock.audio.pause(); } }
+  }
+  function renderLockBtn() { var b = $('fLock'); if (b) { b.textContent = lock.on ? '🔒 Lock screen controls: on' : '🔒 Lock screen controls: off'; b.setAttribute('aria-pressed', lock.on); } }
+
   function renderLive() {
     renderPlayTo();
     if (state.tab === 'rooms') { renderRooms(); }
     renderNp();
+    lockUpdate();
     if (state.full.open) { syncPos(); renderFull(); }
     if (queue.open && !queue.drag && Date.now() - queue.at > 5000) { loadWholeQueue(); }
   }
@@ -1929,6 +1982,13 @@
     $('spotifyBody').addEventListener('pointerup', plDragEnd);
     $('spotifyBody').addEventListener('pointercancel', plDragEnd);
     $('fAddPl').addEventListener('click', addCurrentToPlaylist);
+    $('fLock').addEventListener('click', function () { if (lock.on) { lockStop(); } else { lockStart(); } });
+    renderLockBtn();
+    // switched on earlier: phones only allow sound after a tap, so it comes back on with the first tap anywhere
+    if (local('hr.lockctl') === '1') {
+      var relock = function (e) { document.removeEventListener('pointerup', relock, true); if (!lock.on && !(e.target && e.target.id === 'fLock')) { lockStart(true); } };
+      document.addEventListener('pointerup', relock, true);
+    }
     $('q').addEventListener('input', function () { clearTimeout(searchTimer); renderHome(); searchTimer = setTimeout(runSearch, 300); });
     $('q').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addRecent(this.value); this.blur(); clearTimeout(searchTimer); runSearch(); } });
     $('qClear').addEventListener('click', function () { $('q').value = ''; searchSeq++; renderHome(); $('q').focus(); });
