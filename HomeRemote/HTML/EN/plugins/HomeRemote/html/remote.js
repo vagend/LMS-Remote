@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.9.1).
+/* Home Music remote for Lyrion Music Server (version 2.9.2).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -206,7 +206,10 @@
     var together = rooms.length > 0 && sameMembers(set, rooms);
     var master = together ? set[0] : rooms[0];
     var saved = rooms.length > 1 ? setFor(rooms) : null;
-    return { rooms: rooms, master: master, together: together, live: together && hasMusic(master), name: rooms.length ? (saved ? saved.name : listNames(rooms)) : 'No room picked' };
+    // grouped: these rooms are an LMS group with songs queued, even if LMS says "stop" for a moment (while it starts
+    // or restarts a song); changing the rooms then still adds or removes rooms from that group.
+    var grouped = together && set.length > 1 && Number((state.status[master] || {}).playlist_tracks) > 0;
+    return { rooms: rooms, master: master, together: together, grouped: grouped, live: together && hasMusic(master), name: rooms.length ? (saved ? saved.name : listNames(rooms)) : 'No room picked' };
   }
   // Keep a following target in step with what the other phone did: rooms that joined our music are added,
   // rooms that were taken away to play something else are dropped.
@@ -486,7 +489,8 @@
   function getMode() { return local('hr.ptmode') === 'multi' ? 'multi' : 'single'; }
   function openChooser() {
     var info = targetInfo();
-    chooser = { picked: info.rooms.slice(), move: info.live, from: info.live ? syncSet(info.master) : null, song: info.live ? songOf(info.master) : '', editing: false, naming: false };
+    var carry = info.live || info.grouped;
+    chooser = { picked: info.rooms.slice(), move: carry, from: carry ? syncSet(info.master) : null, song: carry ? songOf(info.master) : '', editing: false, naming: false };
     renderChooser();
     loadSets().then(function () { if (chooser && !$('sheet').hidden) { renderChooser(); } });
   }
