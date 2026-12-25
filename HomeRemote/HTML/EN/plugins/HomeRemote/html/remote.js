@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.9.2).
+/* Home Music remote for Lyrion Music Server (version 2.9.3).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -1902,7 +1902,11 @@
   function lockAction(cmd) { return function () { cmdTarget(cmd); }; }
   function lockStart(quiet) {
     if (!('mediaSession' in navigator)) { toast('This phone doesn\'t support lock screen controls for web pages.', true); return; }
-    if (!lock.audio) { lock.audio = new Audio(silentWav()); lock.audio.loop = true; lock.audio.setAttribute('playsinline', ''); }
+    if (!lock.audio) {
+      lock.audio = new Audio(silentWav()); lock.audio.loop = true; lock.audio.setAttribute('playsinline', '');
+      // the silence is only for the phone; no AirPlay for it
+      lock.audio.setAttribute('x-webkit-airplay', 'deny'); try { lock.audio.disableRemotePlayback = true; } catch (e) { }
+    }
     lock.audio.play().then(function () {
       lock.on = true; local('hr.lockctl', '1');
       var ms = navigator.mediaSession;
@@ -1911,6 +1915,8 @@
         ms.setActionHandler('pause', function () { if (lock.audio) { lock.audio.pause(); } cmdTarget(['pause', '1']); });
         ms.setActionHandler('nexttrack', lockAction(['playlist', 'index', '+1']));
         ms.setActionHandler('previoustrack', lockAction(['playlist', 'index', '-1']));
+        // no skip-15-seconds or seek buttons: they would act on the silence, not on the rooms
+        ['seekbackward', 'seekforward', 'seekto'].forEach(function (a) { try { ms.setActionHandler(a, null); } catch (e) { } });
       } catch (e) { /* older phones: only some buttons */ }
       lock.key = ''; lockUpdate(); renderLockBtn();
       if (!quiet) { toast('Lock screen controls on for this phone'); }
@@ -1933,6 +1939,9 @@
       navigator.mediaSession.metadata = new MediaMetadata({ title: title, artist: [song.artist, n.info.name].filter(Boolean).join(' · '), album: song.album || '', artwork: art ? [{ src: art, sizes: '300x300', type: 'image/jpeg' }] : [] });
     }
     navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
+    // the song's own length and position, so the lock screen's time bar runs by itself between updates
+    var dur = Number(st && st.duration || 0), pos = Number(st && st.time || 0);
+    try { if (dur > 0 && navigator.mediaSession.setPositionState) { navigator.mediaSession.setPositionState({ duration: dur, position: Math.min(pos, dur), playbackRate: 1 }); } } catch (e) { }
     if (lock.audio) { if (playing && lock.audio.paused) { lock.audio.play().catch(function () { }); } else if (!playing && !lock.audio.paused) { lock.audio.pause(); } }
   }
   function renderLockBtn() { var b = $('fLock'); if (b) { b.textContent = lock.on ? '🔒 Lock screen controls: on' : '🔒 Lock screen controls: off'; b.setAttribute('aria-pressed', lock.on); } }
@@ -2070,7 +2079,9 @@
       return loadKeep();
     }).then(function () { return enforceKeep(true); });
 
-    setInterval(function () { if (!document.hidden) { refresh(); } }, POLL_MS);
+    // Hidden (locked phone, another app): keep checking only while lock screen controls are on, so the lock screen
+    // shows the current song; otherwise rest, to save battery.
+    setInterval(function () { if (!document.hidden || lock.on) { refresh(); } }, POLL_MS);
     setInterval(tickPos, 1000);
     setInterval(function () { highlightLyrics(false); }, 250);
     $('fLyrBtn').addEventListener('click', function () { lyr.on = !lyr.on; local('hr.lyrics', lyr.on ? '1' : '0'); lyr.key = ''; renderFull(); });
