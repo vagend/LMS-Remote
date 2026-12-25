@@ -23,7 +23,7 @@ if (-not $script:mutex.WaitOne(0)) { exit }
 $Port = 9000
 $CheckEverySec = 10
 $HungAfterSec = 180
-$MonitorVersion = '2026.12.26'   # shown at the bottom of the menu; change with every monitor update
+$MonitorVersion = '2026.12.27'   # shown at the bottom of the menu; change with every monitor update
 $WebUrl = "http://localhost:$Port/"
 # Long addresses only: the remote has no server-side code (no /remote or /tv short addresses) since 2.6.2
 $RemoteUrl = "http://localhost:$Port/plugins/HomeRemote/html/index.html"
@@ -122,10 +122,14 @@ $CheckScript = {
       if ($playing.Count -gt 0) {
         $old = @()
         $cur = Rpc @('', @('pref', 'plugin.homeremote:history', '?'))
-        if ($cur -and $cur._p2) { try { $old = @(ConvertFrom-Json ([string]$cur._p2)) } catch { $old = @() } }
+        # Windows PowerShell 5.1 hands back a JSON list as one item, and the 2026.12.25 monitor saved new songs
+        # wrapped around the old list. Flatten whatever is there, so a list saved that way is repaired too.
+        function Flat($x) { foreach ($i in $x) { if ($i -is [array]) { Flat $i } elseif ($i -and ($i.url -is [string]) -and $i.url) { $i } } }
+        if ($cur -and $cur._p2) { try { $parsed = ConvertFrom-Json ([string]$cur._p2); $old = @(Flat $parsed | Sort-Object { [int]$_.t } -Descending) } catch { $old = @() } }
         $changed = $false
         $list = New-Object System.Collections.ArrayList
-        foreach ($e in $old) { if ($e -and $e.url) { [void]$list.Add($e) } }
+        foreach ($e in $old) { [void]$list.Add($e) }
+        if ($cur -and $cur._p2 -and ([string]$cur._p2).StartsWith('[[')) { $changed = $true }   # save the repaired list
         foreach ($n in $playing.Values) {
           $hit = $null
           foreach ($e in $list) { if ([string]$e.url -eq $n.url) { $hit = $e; break } }
