@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.9.3).
+/* Home Music remote for Lyrion Music Server (version 2.9.4).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -2005,13 +2005,8 @@
     $('spotifyBody').addEventListener('pointerup', plDragEnd);
     $('spotifyBody').addEventListener('pointercancel', plDragEnd);
     $('fAddPl').addEventListener('click', addCurrentToPlaylist);
-    $('fLock').addEventListener('click', function () { if (lock.on) { lockStop(); } else { lockStart(); } });
-    renderLockBtn();
-    // switched on earlier: phones only allow sound after a tap, so it comes back on with the first tap anywhere
-    if (local('hr.lockctl') === '1') {
-      var relock = function (e) { document.removeEventListener('pointerup', relock, true); if (!lock.on && !(e.target && e.target.id === 'fLock')) { lockStart(true); } };
-      document.addEventListener('pointerup', relock, true);
-    }
+    // Lock screen controls were removed in 2.9.4 (a web app can't own the lock screen tile properly); forget the old choice.
+    local('hr.lockctl', '0');
     $('q').addEventListener('input', function () { clearTimeout(searchTimer); renderHome(); searchTimer = setTimeout(runSearch, 300); });
     $('q').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addRecent(this.value); this.blur(); clearTimeout(searchTimer); runSearch(); } });
     $('qClear').addEventListener('click', function () { $('q').value = ''; searchSeq++; renderHome(); $('q').focus(); });
