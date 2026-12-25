@@ -23,7 +23,7 @@ if (-not $script:mutex.WaitOne(0)) { exit }
 $Port = 9000
 $CheckEverySec = 10
 $HungAfterSec = 180
-$MonitorVersion = '2026.12.27'   # shown at the bottom of the menu; change with every monitor update
+$MonitorVersion = '2026.12.28'   # shown at the bottom of the menu; change with every monitor update
 $WebUrl = "http://localhost:$Port/"
 # Long addresses only: the remote has no server-side code (no /remote or /tv short addresses) since 2.6.2
 $RemoteUrl = "http://localhost:$Port/plugins/HomeRemote/html/index.html"
@@ -90,6 +90,15 @@ $CheckScript = {
   if ($r.Web) {
     # Recently played: note every song that is playing in any room into LMS pref plugin.homeremote:history
     # (newest first, at most 60). The phone remote shows it. Any trouble here never affects the dot.
+    $hlog = Join-Path $env:ProgramData 'LMS-Monitor\recently-played.log'
+    function HNote($text) {
+      try {
+        $d = Split-Path $hlog; if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+        if ((Test-Path $hlog) -and (Get-Item $hlog).Length -gt 200000) { Remove-Item $hlog -Force }
+        Add-Content -LiteralPath $hlog -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  ' + $text) -Encoding UTF8
+      } catch { }
+    }
+    if (-not (Test-Path $hlog)) { HNote 'Recently played: recording is on' }
     try {
       function Rpc($params) {
         $body = ConvertTo-Json -InputObject @{ id = 1; method = 'slim.request'; params = $params } -Depth 6 -Compress
@@ -147,9 +156,11 @@ $CheckScript = {
           while ($list.Count -gt 60) { $list.RemoveAt($list.Count - 1) }
           $json = ConvertTo-Json -InputObject @($list) -Depth 4 -Compress
           [void](Rpc @('', @('pref', 'plugin.homeremote:history', $json)))
+          $first = $list[0]
+          HNote ('saved ' + $list.Count + ' songs; newest: ' + [string]$first.title + ' - ' + [string]$first.artist + ' in ' + (@($first.rooms) -join ', '))
         }
       }
-    } catch { }
+    } catch { HNote ('problem: ' + $_.Exception.Message + ' (line ' + $_.InvocationInfo.ScriptLineNumber + ')') }
   }
   return $r
 }
