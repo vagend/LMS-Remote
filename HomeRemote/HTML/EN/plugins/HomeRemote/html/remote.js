@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.9.5).
+/* Home Music remote for Lyrion Music Server (version 2.9.6).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -41,6 +41,52 @@
   var TVS_PREF = 'plugin.homeremote:tvs';
   // House setting: tapping a lyric line jumps the song to that line. Off unless switched on in House settings.
   var LYRTAP_PREF = 'plugin.homeremote:lyrtap';
+  // Recently played: the LMS Monitor on the PC notes every song that plays in any room (newest first).
+  var HISTORY_PREF = 'plugin.homeremote:history';
+  function loadHistory() {
+    return rpc('', ['pref', HISTORY_PREF, '?']).then(function (r) {
+      var list = []; try { list = JSON.parse(r._p2 || '[]'); } catch (e) { list = []; }
+      state.history = Array.isArray(list) ? list.filter(function (h) { return h && h.url; }) : [];
+      return state.history;
+    }).catch(function () { state.history = state.history || []; return state.history; });
+  }
+  function isSpUrl(u) { return /^spotify:/i.test(u || ''); }
+  function agoText(t) {
+    var m = Math.round((Date.now() / 1000 - Number(t || 0)) / 60);
+    if (m < 2) { return 'just now'; } if (m < 60) { return m + ' min ago'; }
+    var h = Math.round(m / 60); if (h < 24) { return h + (h === 1 ? ' hour ago' : ' hours ago'); }
+    var d = Math.round(h / 24); return d === 1 ? 'yesterday' : d + ' days ago';
+  }
+  function histCover(h, size) { return !histCoverOk(h) ? '' : coverFor({ artwork_url: h.art, coverid: h.coverid, url: h.url }, '', size, h.title); }
+  function histCoverOk(h) { return !!(h.art || (h.coverid && !/^-/.test(String(h.coverid)))); }
+  // Play one remembered song, or all of them from that song on.
+  function playHistory(list, i, all) {
+    var h = list[i]; if (!h) { return; }
+    var cmds = [['playlist', 'shuffle', 0], ['playlist', 'play', h.url, h.title || '']];
+    if (all) { list.slice(i + 1).forEach(function (x) { cmds.push(['playlist', 'add', x.url, x.title || '']); }); }
+    return playTo(cmds, 'Playing ' + (all && list.length - i > 1 ? 'recently played songs' : (h.title || 'that song')));
+  }
+  function renderRecent(spotify) {
+    var my = spSeq;
+    $('spotifyBody').innerHTML = '<p class="empty">Loading…</p>';
+    loadHistory().then(function (all) {
+      if (my !== spSeq) { return; }
+      var list = all.filter(function (h) { return isSpUrl(h.url); });
+      state.histShown = list;
+      var html = '<div class="ptitle">Recently played</div>';
+      if (!list.length) {
+        $('spotifyBody').innerHTML = html + '<p class="empty">Nothing yet. Songs show up here once they have played in any room. The LMS Monitor on the PC keeps this list, so it has to be running (version 2026.12.25 or newer).</p>';
+        return;
+      }
+      html += '<p class="psub">' + list.length + (list.length === 1 ? ' song' : ' songs') + ', newest first, from every room</p>';
+      html += '<div class="btn-row"><button class="btn primary" type="button" data-rpall="0">▶ Play all</button></div>';
+      html += '<ul class="list">' + list.map(function (h, i) {
+        return row('data-rplay="' + i + '"', esc(h.title || h.url), esc([h.artist, agoText(h.t) + ((h.rooms || []).length ? ' in ' + h.rooms.join(', ') : '')].filter(Boolean).join(' · ')), thumbImg(histCover(h, 100)));
+      }).join('') + '</ul>';
+      $('spotifyBody').innerHTML = html;
+      spRestore(state.spotifyPath[state.spotifyPath.length - 1]);
+    });
+  }
   var lyrTap = false;
   function loadLyrTap() {
     return rpc('', ['pref', LYRTAP_PREF, '?']).then(function (r) { lyrTap = String(r._p2) === '1'; }).catch(function () { /* optional */ })
@@ -1167,7 +1213,20 @@
     if (q.length < 2) { $('mResults').innerHTML = q.length === 1 ? '<p class="empty">Keep typing…</p>' : ''; }
     if (!homeLoaded) { homeLoaded = true; loadShelves(); }
   }
+  function loadRecentShelf() {
+    loadHistory().then(function (all) {
+      var list = all.filter(function (h) { return !isSpUrl(h.url); }).slice(0, 20);
+      state.histMine = list;
+      $('shRecentWrap').hidden = !list.length;
+      $('shRecent').innerHTML = list.map(function (h, i) {
+        var src = histCover(h, 300);
+        return '<button class="alb" type="button" data-rmine="' + i + '">' + (src ? '<img class="c" loading="lazy" alt="" src="' + esc(src) + '" onerror="this.outerHTML=\'<span class=&quot;c&quot;></span>\'">' : '<span class="c"></span>') +
+          '<div class="t">' + esc(h.title || '') + '</div><div class="a">' + esc(h.artist || '') + ' · ' + esc(agoText(h.t)) + '</div></button>';
+      }).join('');
+    });
+  }
   function loadShelves() {
+    loadRecentShelf();
     rpc('', ['albums', 0, 12, 'tags:lajE', 'sort:playcount']).then(function (r) {
       var list = (r.albums_loop || []).filter(function (a) { return !isSpotify(a.extid); });
       $('shMost').innerHTML = list.length ? list.map(function (a) { return albCard(a); }).join('') : '<p class="hint">Albums you play most will show here. LMS starts counting when you start playing.</p>';
@@ -1367,6 +1426,7 @@
     var b = e.target.closest('button'); if (!b) { return; }
     var d = b.dataset, q = $('q').value.trim(), top = state.mstack[state.mstack.length - 1];
     if (d.open) { return mpush({ type: d.open }, b); }
+    if (d.rmine !== undefined) { return playHistory(state.histMine || [], Number(d.rmine), false); }
     if (d.artistsall) { local('hr.allartists', bandsOnly() ? '1' : '0'); renderMusic(); window.scrollTo(0, 0); return; }
     if (d.back) { return mback(); }
     if (d.recent) { $('q').value = d.recent; return runSearch(); }
@@ -1468,7 +1528,9 @@
     renderCrumbs(); state.spLetters = null; setLetters(null);
     var pid = spotifyPlayer();
     if (!pid) { $('spotifyBody').innerHTML = '<p class="empty">No rooms are connected.</p>'; return; }
+    if (itemId === '__recent') { return renderRecent(true); }
     $('spotifyBody').innerHTML = '<p class="empty">Loading…</p>';
+    if (!itemId) { loadHistory(); }
     Promise.all([rpc(pid, ['spotty', 'items', 0, 500, 'want_url:1'].concat(extra)), state.spHidden ? null : loadSpHidden()]).then(function (res) {
       if (my !== spSeq) { return; }
       var r = res[0];
@@ -1512,6 +1574,12 @@
         html += filterBox('spList', 'Find in this list');
       }
       html += '<ul class="list" id="spList">';
+      if (!itemId) {
+        var rp = (state.history || []).filter(function (h) { return isSpUrl(h.url); })[0];
+        html += row('data-sp="__recent" data-name="Recently played" data-raw="recent" data-opens="1" data-songlist="0" data-audio="0"', 'Recently played',
+          rp ? esc('Last: ' + (rp.title || '') + (rp.artist ? ' · ' + rp.artist : '')) : 'Songs played in any room',
+          rp && histCoverOk(rp) ? thumbImg(histCover(rp, 100)) : '<span class="thumb" style="background:linear-gradient(135deg,#1db954,#0b3d20);display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px">↺</span>', true);
+      }
       var lastL = null; spTint = 0;
       rows.forEach(function (it) {
         var name = spName(it);
@@ -1639,6 +1707,8 @@
         showSpotify(last ? last.id : null, last ? last.search : null);
       }).catch(fail);
     }
+    if (d.rplay !== undefined) { return playHistory(state.histShown || [], Number(d.rplay), false); }
+    if (d.rpall !== undefined) { return playHistory(state.histShown || [], 0, true); }
     if (d.spplay) { return playTo([spCmd(last.id), ['playlist', 'shuffle', 0]], 'Playing ' + last.name); }
     if (d.spnext) { var c1 = spCmd(last.id); c1[2] = 'insert'; return playTo([c1], 'Plays next'); }
     if (d.spadd) { var c2 = spCmd(last.id); c2[2] = 'add'; return playTo([c2], 'Added to the queue'); }
@@ -1876,6 +1946,7 @@
   function showTab(name) {
     if (name === 'music' && state.tab === 'music') { state.mstack = []; $('q').value = ''; searchSeq++; $('mResults').innerHTML = ''; } // tap again: fresh start page
     state.tab = name; render(); window.scrollTo(0, 0);
+    if (name === 'music' && homeLoaded) { loadRecentShelf(); }
     if (name === 'spotify') { if (!$('spotifyBody').innerHTML) { state.spotifyPath = []; showSpotify(null); } else { setLetters(state.spLetters || null); } }
   }
   function render() {

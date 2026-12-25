@@ -23,7 +23,7 @@ if (-not $script:mutex.WaitOne(0)) { exit }
 $Port = 9000
 $CheckEverySec = 10
 $HungAfterSec = 180
-$MonitorVersion = '2026.12.21'   # shown at the bottom of the menu; change with every monitor update
+$MonitorVersion = '2026.12.25'   # shown at the bottom of the menu; change with every monitor update
 $WebUrl = "http://localhost:$Port/"
 # Long addresses only: the remote has no server-side code (no /remote or /tv short addresses) since 2.6.2
 $RemoteUrl = "http://localhost:$Port/plugins/HomeRemote/html/index.html"
@@ -72,6 +72,66 @@ $CheckScript = {
       $r.NewVersion = [string]$res.result.newversion   # set by LMS when a new LMS version is out
     }
   } catch { }
+  if ($r.Web) {
+    # Recently played: note every song that is playing in any room into LMS pref plugin.homeremote:history
+    # (newest first, at most 60). The phone remote shows it. Any trouble here never affects the dot.
+    try {
+      function Rpc($params) {
+        $body = ConvertTo-Json -InputObject @{ id = 1; method = 'slim.request'; params = $params } -Depth 6 -Compress
+        $req = [Net.HttpWebRequest]::Create("http://127.0.0.1:$Port/jsonrpc.js")
+        $req.Method = 'POST'; $req.ContentType = 'application/json'; $req.Timeout = 5000
+        $bytes = [Text.Encoding]::UTF8.GetBytes($body); $req.ContentLength = $bytes.Length
+        $st = $req.GetRequestStream(); $st.Write($bytes, 0, $bytes.Length); $st.Close()
+        $resp = $req.GetResponse()
+        $sr = New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)
+        $text = $sr.ReadToEnd(); $sr.Close(); $resp.Close()
+        return (ConvertFrom-Json $text).result
+      }
+      $now = [int][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+      $playing = @{}
+      $pl = Rpc @('', @('players', '0', '99'))
+      foreach ($p in @($pl.players_loop)) {
+        if (-not $p -or [int]$p.connected -ne 1 -or [int]$p.isplaying -ne 1) { continue }
+        $st = Rpc @([string]$p.playerid, @('status', '-', '1', 'tags:alKucd'))
+        if ([string]$st.mode -ne 'play') { continue }
+        $song = @($st.playlist_loop)[0]
+        if (-not $song -or -not $song.url) { continue }
+        $u = [string]$song.url
+        if (-not $playing.ContainsKey($u)) {
+          $art = [string]$song.artwork_url
+          $playing[$u] = @{ url = $u; title = [string]$song.title; artist = [string]$song.artist; album = [string]$song.album;
+                            art = $art; coverid = [string]$song.coverid; duration = [double]$song.duration; rooms = @(); t = $now }
+        }
+        if ($playing[$u].rooms -notcontains [string]$p.name) { $playing[$u].rooms += [string]$p.name }
+      }
+      if ($playing.Count -gt 0) {
+        $old = @()
+        $cur = Rpc @('', @('pref', 'plugin.homeremote:history', '?'))
+        if ($cur -and $cur._p2) { try { $old = @(ConvertFrom-Json ([string]$cur._p2)) } catch { $old = @() } }
+        $changed = $false
+        $list = New-Object System.Collections.ArrayList
+        foreach ($e in $old) { if ($e -and $e.url) { [void]$list.Add($e) } }
+        foreach ($n in $playing.Values) {
+          $hit = $null
+          foreach ($e in $list) { if ([string]$e.url -eq $n.url) { $hit = $e; break } }
+          if ($hit -and ($now - [int]$hit.t) -lt 1200) {
+            # same song still playing (or just played): only add new rooms, keep its place
+            $rooms = @($hit.rooms)
+            foreach ($rm in $n.rooms) { if ($rooms -notcontains $rm) { $rooms += $rm; $changed = $true } }
+            if ($changed) { $hit.rooms = $rooms }
+          } else {
+            if ($hit) { $list.Remove($hit) }
+            $list.Insert(0, [pscustomobject]$n); $changed = $true
+          }
+        }
+        if ($changed) {
+          while ($list.Count -gt 60) { $list.RemoveAt($list.Count - 1) }
+          $json = ConvertTo-Json -InputObject @($list) -Depth 4 -Compress
+          [void](Rpc @('', @('pref', 'plugin.homeremote:history', $json)))
+        }
+      }
+    } catch { }
+  }
   return $r
 }
 $script:job = $null
