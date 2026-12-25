@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.9.4).
+/* Home Music remote for Lyrion Music Server (version 2.9.5).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -72,6 +72,15 @@
   function isSpotify(u) { return /^spotify:/i.test(String(u || '')); }
   function imgUrl(u) { if (!u) { return ''; } if (/^https?:/.test(u)) { return u; } return u.charAt(0) === '/' ? u : '/' + u; }
   function cover(trackId, size) { return trackId ? '/music/' + trackId + '/cover_' + size + 'x' + size + '.jpg' : ''; }
+  // The song's own picture: Spotify and other online songs carry an artwork address, songs on stora a cover id.
+  // Only if neither is known, LMS's "current cover" for the room (that one can lag behind when the song changes,
+  // and the browser then kept the old picture: Michael Buble's cover stayed up for the Chipmunks).
+  function coverFor(song, pid, size, title) {
+    song = song || {};
+    if (song.artwork_url) { return imgUrl(song.artwork_url); }
+    if (song.coverid && !/^-/.test(String(song.coverid))) { return '/music/' + encodeURIComponent(song.coverid) + '/cover_' + size + 'x' + size + '.jpg'; }
+    return currentCover(pid, size, (title || '') + '|' + (song.url || song.id || ''));
+  }
   function currentCover(pid, size, title) { return '/music/current/cover_' + size + 'x' + size + '.jpg?player=' + encodeURIComponent(pid) + '&t=' + encodeURIComponent(title || ''); }
 
   // ---- LMS JSON-RPC --------------------------------------------------------------------------
@@ -329,7 +338,7 @@
       if (seen[m] || !hasMusic(m)) { return; }
       seen[m] = true;
       var st = state.status[m] || {}, song = (st.playlist_loop && st.playlist_loop[0]) || {}, title = song.title || st.current_title || '', on = st.mode === 'play';
-      np += '<section class="rm npc"><div class="rm-head"><div class="rm-art" style="background-image:url(\'' + esc(currentCover(m, 100, title)) + '\')"></div>' +
+      np += '<section class="rm npc"><div class="rm-head"><div class="rm-art" style="background-image:url(\'' + esc(coverFor(song, m, 100, title)) + '\')"></div>' +
         '<button class="rm-main" type="button" data-npgroup="' + esc(m) + '"><div class="rm-name">' + esc(listNames(set)) + '</div>' +
         '<div class="rm-song">' + srcTag(song) + ' <b>' + esc(title) + '</b>' + (song.artist ? ' · ' + esc(song.artist) : '') + (on ? '' : ' (paused)') + '</div></button>' +
         '<button class="icon-btn' + (on ? ' on' : '') + '" type="button" data-rpp="' + esc(m) + '" aria-label="' + (on ? 'Pause ' : 'Play ') + esc(listNames(set)) + '">' + (on ? ICONS.pause : ICONS.play) + '</button></div></section>';
@@ -342,7 +351,7 @@
       var tag = set.length > 1 ? 'with ' + listNames(set.filter(function (x) { return x !== p.id; })) : '';
       if (on) { playing++; }
       html += '<section class="rm' + (isTarget ? ' target' : '') + (off ? ' off' : '') + '" aria-label="' + esc(p.name) + '"><div class="rm-head">';
-      html += '<div class="rm-art" style="' + (title ? 'background-image:url(\'' + esc(currentCover(p.id, 100, title)) + '\')' : '') + '"></div>';
+      html += '<div class="rm-art" style="' + (title ? 'background-image:url(\'' + esc(coverFor(song, p.id, 100, title)) + '\')' : '') + '"></div>';
       html += '<button class="rm-main" type="button" data-pickroom="' + esc(p.id) + '"><div class="rm-name">' + esc(p.name) +
         (tag ? '<span class="tag">' + esc(tag) + '</span>' : '') + (isTarget ? '<span class="tag pt">Play to</span>' : '') + '</div>';
       html += '<div class="rm-song">' + (off ? 'Off' : title ? srcTag(song) + ' <b>' + esc(title) + '</b>' + (song.artist ? ' · ' + esc(song.artist) : '') + (st.mode === 'pause' ? ' (paused)' : '') : 'Nothing playing') + '</div></button>';
@@ -634,7 +643,7 @@
     $('npWhere').innerHTML = esc((has ? 'Playing in ' : 'Play to ') + n.info.name) + (has ? ' ' + srcTag(song) : '');
     $('npWhere').className = 'where' + (has && st.mode === 'play' ? '' : ' off');
     $('npSong').textContent = has ? title + (song.artist ? ' · ' + song.artist : '') : 'Nothing playing here. Pick some music.';
-    $('npArt').style.backgroundImage = has ? 'url(\'' + currentCover(n.info.master, 100, title) + '\')' : '';
+    $('npArt').style.backgroundImage = has ? 'url(\'' + coverFor(song, n.info.master, 100, title) + '\')' : '';
     setPlayIcon($('npPlay'), has && st.mode === 'play');
     $('npPlay').disabled = !has; $('npNext').disabled = !has;
   }
@@ -655,7 +664,7 @@
     if (!st) { closeFull(); return; }
     var song = (st.playlist_loop && st.playlist_loop[0]) || {}, title = song.title || st.current_title || '';
     $('fPlace').textContent = n.info.name;
-    $('fArt').style.backgroundImage = title ? 'url(\'' + currentCover(n.info.master, 600, title) + '\')' : '';
+    $('fArt').style.backgroundImage = title ? 'url(\'' + coverFor(song, n.info.master, 600, title) + '\')' : '';
     $('fSong').textContent = title || 'Nothing playing';
     $('fArtist').innerHTML = esc([song.artist, song.album].filter(Boolean).join(' — ')) + ' ' + srcTag(song);
     var dur = Number(st.duration || 0), pos = state.full.pos;
@@ -715,12 +724,12 @@
     var n = npStatus(), st = n.st; if (!st) { return; }
     var song = (st.playlist_loop && st.playlist_loop[0]) || {}, title = song.title || st.current_title || '';
     var key = [title, song.artist, song.album].join('|');
-    $('fLyrBg').style.backgroundImage = title ? 'url(\'' + currentCover(n.info.master, 600, title) + '\')' : '';
+    $('fLyrBg').style.backgroundImage = title ? 'url(\'' + coverFor(song, n.info.master, 600, title) + '\')' : '';
     if (key === lyr.key) { highlightLyrics(false); return; }
     lyr.key = key; lyr.data = null; lyr.idx = -2; lyr.master = n.info.master;
     $('fLyrScroll').innerHTML = '<p class="lyr-msg">Looking for lyrics…</p>'; $('fLyrSrc').textContent = '';
     if (!window.HRLyrics) { lyr.key = ''; return; }
-    rpc(n.info.master, ['status', '-', 1, 'tags:aldw']).then(function (r) {
+    rpc(n.info.master, ['status', '-', 1, 'tags:aldwKc']).then(function (r) {
       var s0 = (r.playlist_loop && r.playlist_loop[0]) || {};
       return window.HRLyrics.get({ title: s0.title || title, artist: s0.artist || song.artist, album: s0.album || song.album, duration: Number(r.duration || s0.duration || 0), lyrics: s0.lyrics });
     }).then(function (d) {
@@ -1964,7 +1973,7 @@
       // saved sets and hidden rooms can be changed on the other phone: pick them up every so often
       var extra = Date.now() - state.setsAt > SETS_RELOAD_MS ? (state.setsAt = Date.now(), [loadSets(), loadHidden()]) : [];
       return Promise.all(extra.concat(state.players.map(function (p) {
-        return Promise.all([rpc(p.id, ['status', '-', 1, 'tags:alu']), rpc(p.id, ['mixer', 'muting', '?'])]).then(function (r) {
+        return Promise.all([rpc(p.id, ['status', '-', 1, 'tags:aluKc']), rpc(p.id, ['mixer', 'muting', '?'])]).then(function (r) {
           state.status[p.id] = r[0]; state.muted[p.id] = Number(r[1]._muting || 0) === 1;
         });
       })));

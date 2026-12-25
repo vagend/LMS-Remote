@@ -93,12 +93,12 @@
       st.room = roomId();
       if (!st.room) {
         // no room chosen yet: follow whichever room is playing
-        return Promise.all(st.players.map(function (p) { return rpc(p.id, ['status', '-', 1, 'tags:alu']).then(function (r) { return { id: p.id, r: r }; }); })).then(function (all) {
+        return Promise.all(st.players.map(function (p) { return rpc(p.id, ['status', '-', 1, 'tags:aluKc']).then(function (r) { return { id: p.id, r: r }; }); })).then(function (all) {
           var playing = all.filter(function (x) { return x.r.mode === 'play'; })[0];
           return playing ? playing : null;
         });
       }
-      return rpc(st.room, ['status', '-', 1, 'tags:alu']).then(function (r) { return { id: st.room, r: r }; });
+      return rpc(st.room, ['status', '-', 1, 'tags:aluKc']).then(function (r) { return { id: st.room, r: r }; });
     }).then(function (x) {
       st.fails = 0; $('status').textContent = '';
       st.status = x ? x.r : null; st.master = x ? (x.r.sync_master || x.id) : null; st.shown = x ? x.id : null;
@@ -115,7 +115,13 @@
   // ---- Drawing ----------------------------------------------------------------------------------------------
   function song() { var s = st.status; return s && s.playlist_loop && s.playlist_loop[0]; }
   function hasMusic() { var s = st.status; return !!(s && (s.mode === 'play' || s.mode === 'pause') && song()); }
-  function cover(size) { var s = song() || {}; return '/music/current/cover_' + size + 'x' + size + '.jpg?player=' + encodeURIComponent(st.shown) + '&t=' + encodeURIComponent(s.title || ''); }
+  // the song's own picture first (see coverFor in remote.js): LMS's "current cover" can lag behind a song change
+  function cover(size) {
+    var s = song() || {};
+    if (s.artwork_url) { var u = String(s.artwork_url); return /^https?:/.test(u) ? u : (u.charAt(0) === '/' ? u : '/' + u); }
+    if (s.coverid && !/^-/.test(String(s.coverid))) { return '/music/' + encodeURIComponent(s.coverid) + '/cover_' + size + 'x' + size + '.jpg'; }
+    return '/music/current/cover_' + size + 'x' + size + '.jpg?player=' + encodeURIComponent(st.shown) + '&t=' + encodeURIComponent((s.title || '') + '|' + (s.url || s.id || ''));
+  }
   function roomLabel() {
     var s = st.status || {}, set = [st.master].concat(String(s.sync_slaves || '').split(',').filter(Boolean)).filter(Boolean);
     var names = (s.sync_master ? set : [st.shown]).map(nameOf).filter(Boolean);
