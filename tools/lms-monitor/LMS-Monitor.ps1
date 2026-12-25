@@ -23,11 +23,26 @@ if (-not $script:mutex.WaitOne(0)) { exit }
 $Port = 9000
 $CheckEverySec = 10
 $HungAfterSec = 180
-$MonitorVersion = '2026.12.25'   # shown at the bottom of the menu; change with every monitor update
+$MonitorVersion = '2026.12.26'   # shown at the bottom of the menu; change with every monitor update
 $WebUrl = "http://localhost:$Port/"
 # Long addresses only: the remote has no server-side code (no /remote or /tv short addresses) since 2.6.2
 $RemoteUrl = "http://localhost:$Port/plugins/HomeRemote/html/index.html"
-$LanHost = '192.168.0.78'   # stora's reserved IP, for addresses phones and TVs use
+# This PC's address on the home network, for the addresses phones and TVs use: the IPv4 address of the
+# network connection that has a router (default gateway). Give the PC a reserved address in the router so it stays the same.
+function Get-LanHost {
+  try {
+    $ip = Get-NetIPConfiguration -ErrorAction Stop | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' } |
+      ForEach-Object { $_.IPv4Address } | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' } | Select-Object -First 1
+    if ($ip) { return [string]$ip.IPAddress }
+  } catch { }
+  try {
+    $ip = [System.Net.Dns]::GetHostAddresses([System.Net.Dns]::GetHostName()) |
+      Where-Object { $_.AddressFamily -eq 'InterNetwork' -and $_.ToString() -notmatch '^(127\.|169\.254\.)' } | Select-Object -First 1
+    if ($ip) { return $ip.ToString() }
+  } catch { }
+  return $env:COMPUTERNAME
+}
+$LanHost = Get-LanHost
 $PhoneUrl = "http://${LanHost}:$Port/plugins/HomeRemote/html/index.html"
 $TvUrl = "http://${LanHost}:$Port/plugins/HomeRemote/html/tv.html"
 # the normal LMS settings screen, opened on its Manage Plugins tab (the bare plugins page has no folding sections)

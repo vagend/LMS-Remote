@@ -1,5 +1,7 @@
 # Home Music remote
 
+> Made for my house, shared as-is, no support.
+
 A phone remote for Lyrion Music Server (LMS), installed as an LMS add-on.
 
 - **Rooms:** every room at a glance: what's playing, pause, mute and volume per room, and Stop everything.
