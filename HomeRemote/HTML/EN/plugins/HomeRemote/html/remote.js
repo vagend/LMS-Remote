@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.9.6).
+/* Home Music remote for Lyrion Music Server (version 2.9.7).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -1862,11 +1862,15 @@
         '<label class="field">Shows<select data-tvroom="1"><option value="">Any room that\'s playing</option>' +
         rooms.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === t.room ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') +
         '</select></label>' +
-        '<div class="seg">' + TV_MODES.map(function (m) { return '<button type="button" class="btn' + ((t.mode || 'lyrics') === m.id ? ' on' : '') + '" data-tvmode="' + m.id + '">' + m.label + '</button>'; }).join('') + '</div>' +
+        '<div class="seg">' + TV_MODES.map(function (m) {
+          var mode = t.mode || 'lyrics', on = mode === m.id || (m.id === 'cover' && mode === 'big');
+          var label = m.id === 'cover' && mode === 'big' ? 'Big cover' : m.label;
+          return '<button type="button" class="btn' + (on ? ' on' : '') + '" data-tvmode="' + m.id + '">' + label + '</button>';
+        }).join('') + '</div>' +
         '<div class="actions"><button class="btn" type="button" data-tvflash="1">Identify</button><button class="btn" type="button" data-tvremove="1">' + (tvRemoveArmed === t.id ? 'Tap again to remove' : 'Remove') + '</button></div>' +
         '</div>';
     });
-    if (list.length) { html += '<p class="hint">Identify shows the name big on that TV for a few seconds. Remove is for a TV you no longer use; a TV that is still on adds itself back.</p>'; }
+    if (list.length) { html += '<p class="hint">Tap Cover again to switch between the cover and the big cover. Identify shows the name big on that TV for a few seconds. Remove is for a TV you no longer use; a TV that is still on adds itself back.</p>'; }
     $('sheetBody').innerHTML = html;
     Array.prototype.forEach.call($('sheetBody').querySelectorAll('.tvrow'), function (row) {
       var id = row.dataset.tv;
@@ -1880,7 +1884,11 @@
         save(function (t) { t.room = v; return t; }, row.querySelector('.tvname').value + ' shows ' + (v ? label : 'any room that\'s playing'));
       };
       Array.prototype.forEach.call(row.querySelectorAll('[data-tvmode]'), function (b) {
-        b.onclick = function () { var m = b.dataset.tvmode; save(function (t) { t.mode = m; return t; }); };
+        // Cover again on a TV showing Cover switches to the big cover, and back
+        b.onclick = function () {
+          var m = b.dataset.tvmode;
+          save(function (t) { var cur = t.mode || 'lyrics'; t.mode = m === 'cover' ? (cur === 'cover' ? 'big' : 'cover') : m; return t; });
+        };
       });
       row.querySelector('[data-tvflash]').onclick = function () {
         save(function (t) { t.flash = String(Date.now()); return t; }, 'Look for ' + row.querySelector('.tvname').value + ' on the TVs');

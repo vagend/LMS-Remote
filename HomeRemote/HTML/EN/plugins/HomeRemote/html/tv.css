@@ -58,3 +58,18 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 .src.sp { background: #1db954; color: #06200f; }
 .src.mm { background: #4f9cf9; color: #0b1220; }
 .mini .src { font-size: 1.1vw; vertical-align: .15vw; }
+
+/* Big cover: the cover as big as the screen allows, centered, the blurred cover on the sides,
+   song and artist on a dark fade at the bottom of the cover */
+.mode-big .lyr { display: none; }
+.mode-big .np { padding: 0; }
+.mode-big .left { position: fixed; inset: 0; display: block; }
+.mode-big .art { position: fixed; top: 0; left: 50%; transform: translateX(-50%); width: min(100vh, 100vw); height: min(100vh, 100vw); max-width: none; border-radius: 0; box-shadow: 0 0 6vw rgba(0,0,0,.6); }
+.mode-big .left::after { content: ""; position: fixed; left: 50%; transform: translateX(-50%); bottom: 0; width: min(100vh, 100vw); height: 42vh; background: linear-gradient(transparent, rgba(0,0,0,.85)); }
+.mode-big .meta, .mode-big .prog { position: fixed; left: 50%; transform: translateX(-50%); width: calc(min(100vh, 100vw) - 8vh); text-align: center; z-index: 1; }
+.mode-big .meta { bottom: 8vh; }
+.mode-big .meta .title { font-size: 5.4vh; }
+.mode-big .meta .artist { font-size: 3.4vh; }
+.mode-big .meta .album, .mode-big .srcrow, .mode-big .prog .times { display: none; }
+.mode-big .prog { bottom: 4.5vh; }
+.mode-big .prog .bar { height: .7vh; }

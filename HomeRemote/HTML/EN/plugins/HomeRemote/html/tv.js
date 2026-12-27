@@ -9,7 +9,7 @@
 (function () {
   'use strict';
   var POLL_MS = 1000, FLASH_MS = 8000;
-  var TVS_PREF = 'plugin.homeremote:tvs';  // [{ id, name, room: player id or '', mode: 'cover'|'lyrics'|'only', flash }]
+  var TVS_PREF = 'plugin.homeremote:tvs';  // [{ id, name, room: player id or '', mode: 'cover'|'big'|'lyrics'|'only', flash }]
   var $ = function (id) { return document.getElementById(id); };
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function mmss(t) { t = Math.max(0, Math.round(Number(t) || 0)); return Math.floor(t / 60) + ':' + ('0' + (t % 60)).slice(-2); }
@@ -22,7 +22,7 @@
       .then(function (j) { return (j && j.result) || {}; });
   }
 
-  var MODES = [{ id: 'cover', label: 'Cover' }, { id: 'lyrics', label: 'Lyrics' }, { id: 'only', label: 'Lyrics only' }];
+  var MODES = [{ id: 'cover', label: 'Cover' }, { id: 'big', label: 'Big cover' }, { id: 'lyrics', label: 'Lyrics' }, { id: 'only', label: 'Lyrics only' }];
   var st = { players: [], room: null, master: null, status: null, pos: 0, at: 0, key: '', lyr: null, lyrIdx: -2, mode: local('tv.mode') || 'lyrics', fails: 0, me: null, flashSeen: null, registering: false };
   // this TV's own id, kept in the TV browser so it stays the same TV after a reload
   var MY_ID = local('tv.id') || (function () { var id = 'tv-' + Math.random().toString(36).slice(2, 10); local('tv.id', id); return id; })();
