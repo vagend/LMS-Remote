@@ -37,6 +37,7 @@
     '  <div class="lyr" id="lyr"><div class="lyr-in" id="lyrIn"></div></div>' +
     '  <div class="mini" id="mini"><span id="miniSrc"></span> <b id="miniTitle"></b> <span id="miniArtist"></span></div>' +
     '</main>' +
+    '<div class="photos" id="photos" hidden><img class="ph" id="phA" alt=""><img class="ph" id="phB" alt=""><div class="pclock" id="pclock"></div></div>' +
     '<div class="where" id="where"></div>' +
     '<div class="flash" id="flash" hidden></div>' +
     '<div class="status" id="status"></div>';
@@ -127,9 +128,53 @@
     var names = (s.sync_master ? set : [st.shown]).map(nameOf).filter(Boolean);
     return names.length > 3 ? names.slice(0, 2).join(' + ') + ' + ' + (names.length - 2) + ' more' : names.join(' + ');
   }
+  // ---- Photos when nothing is playing (set per TV on the phone). The LMS Monitor on the PC shares a folder
+  // on port 9010: /photos/list gives the photo ids, /photos/img?id= a copy sized for a TV.
+  var PHOTO_PORT = 9010;
+  var ph = { ids: [], order: [], i: 0, at: 0, listAt: 0, ok: false, err: '', loading: false, front: 'phA' };
+  function photosWanted() { return !!(st.me && st.me.idle === 'photos'); }
+  function photoBase() { return 'http://' + location.hostname + ':' + PHOTO_PORT + '/photos/'; }
+  function shuffled(a) { a = a.slice(); for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  function loadPhotoList() {
+    if (ph.loading) { return; }
+    ph.loading = true;
+    fetch(photoBase() + 'list?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+      var ids = j.ids || [], same = ids.length === ph.ids.length && ids.every(function (x, k) { return x === ph.ids[k]; });
+      ph.ids = ids; ph.ok = ids.length > 0;
+      if (!same) { ph.order = shuffled(ids); ph.i = 0; }
+      ph.err = ph.ok ? '' : (j.folder ? 'No photos found in the photo folder.' : 'No photo folder chosen yet: on the PC, LMS Monitor menu, TV photos folder.');
+    }).catch(function () {
+      ph.ok = false; ph.err = 'Photos aren\'t available: the LMS Monitor on the PC isn\'t sharing a photo folder.';
+    }).then(function () { ph.loading = false; ph.listAt = Date.now(); draw(); });
+  }
+  function showingPhotos() { return !$('photos').hidden; }
+  function nextPhoto() {
+    if (!ph.order.length) { return; }
+    if (ph.i >= ph.order.length) { ph.order = shuffled(ph.ids); ph.i = 0; }
+    var id = ph.order[ph.i++], back = ph.front === 'phA' ? 'phB' : 'phA', img = new Image();
+    ph.at = Date.now();
+    img.onload = function () {
+      $(back).src = img.src; $(back).classList.add('on'); $(ph.front).classList.remove('on'); ph.front = back;
+    };
+    img.onerror = function () { ph.at = 0; };   // skip a photo that can't be read
+    img.src = photoBase() + 'img?id=' + encodeURIComponent(id);
+  }
+  function photoTick() {
+    var me = st.me || {};
+    $('pclock').hidden = me.clock === false;
+    $('pclock').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    if (!showingPhotos()) { return; }
+    var secs = Number(me.secs) || 20;
+    if (!ph.at || Date.now() - ph.at >= secs * 1000) { nextPhoto(); }
+  }
+
   function draw() {
     var on = hasMusic();
-    $('idle').hidden = on; $('np').hidden = !on;
+    if (photosWanted() && (!ph.listAt || Date.now() - ph.listAt > 600000)) { loadPhotoList(); }
+    var photos = !on && photosWanted() && ph.ok, wasPhotos = showingPhotos();
+    $('photos').hidden = !photos;
+    if (photos && !wasPhotos) { ph.at = 0; photoTick(); }
+    $('idle').hidden = on || photos; $('np').hidden = !on;
     MODES.forEach(function (m) { document.body.classList.toggle('mode-' + m.id, m.id === st.mode); });
     document.body.classList.toggle('idle-on', !on);
     var s = st.status || {};
@@ -137,7 +182,8 @@
     $('where').innerHTML = on ? me + ' · ' + esc(roomLabel()) : '';
     var chosen = roomId();
     $('idleHow').innerHTML = (chosen ? 'Nothing playing in <b>' + esc(nameOf(chosen)) + '</b>.' : 'Nothing playing. Music started in any room shows up here.') +
-      '<br>This is <b>' + me + '</b>. Choose its room and lyrics on the phone remote: Rooms &gt; TV screens.';
+      '<br>This is <b>' + me + '</b>. Choose its room and lyrics on the phone remote: Rooms &gt; TV screens.' +
+      (photosWanted() && ph.err ? '<br><span class="pnote">' + esc(ph.err) + '</span>' : '');
     if (!on) { $('bg').style.backgroundImage = ''; return; }
     var t = song(), key = [t.title, t.artist, t.album].join('|');
     $('title').textContent = t.title || s.current_title || ''; $('artist').textContent = t.artist || ''; $('album').textContent = t.album || '';
@@ -199,6 +245,7 @@
   function tick() { $('clock').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
   function awake() { try { if (navigator.wakeLock && document.visibilityState === 'visible') { navigator.wakeLock.request('screen').catch(function () { }); } } catch (e) { } }
   tick(); setInterval(tick, 10000);
+  setInterval(photoTick, 1000);
   poll(); setInterval(poll, POLL_MS);
   setInterval(function () { if (hasMusic()) { drawProgress(); } }, 250);
   awake(); document.addEventListener('visibilitychange', awake);

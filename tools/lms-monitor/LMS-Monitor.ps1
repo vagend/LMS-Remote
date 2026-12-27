@@ -23,7 +23,7 @@ if (-not $script:mutex.WaitOne(0)) { exit }
 $Port = 9000
 $CheckEverySec = 10
 $HungAfterSec = 180
-$MonitorVersion = '2026.12.29'   # shown at the bottom of the menu; change with every monitor update
+$MonitorVersion = '2026.12.30'   # shown at the bottom of the menu; change with every monitor update
 $WebUrl = "http://localhost:$Port/"
 # Long addresses only: the remote has no server-side code (no /remote or /tv short addresses) since 2.6.2
 $RemoteUrl = "http://localhost:$Port/plugins/HomeRemote/html/index.html"
@@ -241,6 +241,147 @@ function Notify([string]$title, [string]$text, [string]$kind = 'Info', [string]$
   $tray.BalloonTipText = $text
   $tray.BalloonTipIcon = [System.Windows.Forms.ToolTipIcon]::$kind
   $tray.ShowBalloonTip(8000)
+}
+
+# ---- TV photos: shares one folder (chosen in the menu) with the TV screens on port 9010, home network only ----
+# /photos/list = the photo ids, /photos/img?id= = a copy sized for a TV (1920x1080 at most, turned the right way up),
+# kept in C:\ProgramData\LMS-Monitor\photo-cache. What happens is written to photos.log in the same folder.
+$PhotoPort = 9010
+$PhotoDir = Join-Path $env:ProgramData 'LMS-Monitor'
+$PhotoCfg = Join-Path $PhotoDir 'photos.json'
+$PhotoUrl = "http://+:$PhotoPort/photos/"
+$script:photo = $null
+$script:photoShared = [hashtable]::Synchronized(@{})
+$PhotoServerScript = {
+  param($Port, $Dir, $Shared)
+  Add-Type -AssemblyName System.Drawing
+  $cfgPath = Join-Path $Dir 'photos.json'; $cache = Join-Path $Dir 'photo-cache'; $plog = Join-Path $Dir 'photos.log'
+  function PNote($t) {
+    try {
+      if ((Test-Path $plog) -and (Get-Item $plog).Length -gt 200000) { Remove-Item $plog -Force }
+      Add-Content -LiteralPath $plog -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  ' + $t) -Encoding UTF8
+    } catch { }
+  }
+  New-Item -ItemType Directory -Force -Path $cache | Out-Null
+  $state = @{ folder = $null; at = [datetime]::MinValue; ids = @(); map = @{} }
+  function Get-Folder { try { if (Test-Path $cfgPath) { return [string](Get-Content -Raw -LiteralPath $cfgPath | ConvertFrom-Json).folder } } catch { }; return '' }
+  function Update-List {
+    $f = Get-Folder
+    if ($f -eq $state.folder -and ((Get-Date) - $state.at).TotalMinutes -lt 5) { return }
+    $state.folder = $f; $state.at = Get-Date
+    $ids = New-Object System.Collections.ArrayList; $map = @{}
+    if ($f -and (Test-Path -LiteralPath $f)) {
+      $sha = [System.Security.Cryptography.SHA1]::Create()
+      $files = @(Get-ChildItem -LiteralPath $f -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -match '^\.(jpe?g|png|bmp|gif)$' -and -not ($_.Attributes -band [IO.FileAttributes]::Hidden) } | Sort-Object FullName)
+      foreach ($file in $files) {
+        $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($file.FullName.ToLowerInvariant()))
+        $h = -join ($hash[0..7] | ForEach-Object { $_.ToString('x2') })
+        if (-not $map.ContainsKey($h)) { [void]$ids.Add($h); $map[$h] = $file.FullName }
+      }
+      PNote ('photo folder ' + $f + ': ' + $ids.Count + ' photos')
+    } elseif ($f) { PNote ('photo folder not found: ' + $f) }
+    $state.ids = @($ids); $state.map = $map
+  }
+  function New-TvCopy($src, $dst) {
+    $img = [System.Drawing.Image]::FromFile($src)
+    try {
+      # phone photos say which way up they were taken (EXIF orientation, tag 274)
+      if ($img.PropertyIdList -contains 274) {
+        switch ([int]$img.GetPropertyItem(274).Value[0]) {
+          3 { $img.RotateFlip([System.Drawing.RotateFlipType]::Rotate180FlipNone) }
+          6 { $img.RotateFlip([System.Drawing.RotateFlipType]::Rotate90FlipNone) }
+          8 { $img.RotateFlip([System.Drawing.RotateFlipType]::Rotate270FlipNone) }
+        }
+      }
+      $scale = [Math]::Min(1.0, [Math]::Min(1920.0 / $img.Width, 1080.0 / $img.Height))
+      $w = [int][Math]::Max(1, [Math]::Round($img.Width * $scale)); $h = [int][Math]::Max(1, [Math]::Round($img.Height * $scale))
+      $bmp = New-Object System.Drawing.Bitmap($w, $h)
+      $g = [System.Drawing.Graphics]::FromImage($bmp)
+      $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+      $g.Clear([System.Drawing.Color]::Black); $g.DrawImage($img, 0, 0, $w, $h); $g.Dispose()
+      $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+      $ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
+      $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]85)
+      $tmp = $dst + '.tmp'; $bmp.Save($tmp, $enc, $ep); $bmp.Dispose()
+      Move-Item -LiteralPath $tmp -Destination $dst -Force
+    } finally { $img.Dispose() }
+  }
+  function Send($res, [byte[]]$bytes, [string]$type) { $res.ContentType = $type; $res.ContentLength64 = $bytes.Length; $res.OutputStream.Write($bytes, 0, $bytes.Length) }
+
+  $l = New-Object System.Net.HttpListener
+  $l.Prefixes.Add("http://+:$Port/photos/")
+  try { $l.Start() } catch { PNote ('photo server could not start: ' + $_.Exception.Message); return }
+  $Shared.L = $l
+  PNote ('photo server started on port ' + $Port)
+  while ($l.IsListening) {
+    try { $c = $l.GetContext() } catch { break }
+    $req = $c.Request; $res = $c.Response
+    try {
+      $res.AddHeader('Access-Control-Allow-Origin', '*')
+      $ip = $req.RemoteEndPoint.Address
+      if ($ip.IsIPv4MappedToIPv6) { $ip = $ip.MapToIPv4() }
+      $inHome = [System.Net.IPAddress]::IsLoopback($ip) -or $ip.IsIPv6LinkLocal -or ($ip.ToString() -match '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)')
+      $path = $req.Url.AbsolutePath
+      if (-not $inHome) { $res.StatusCode = 403 }
+      elseif ($path -eq '/photos/list') {
+        Update-List
+        $json = ConvertTo-Json -InputObject @{ folder = [bool]$state.folder; count = $state.ids.Count; ids = @($state.ids) } -Compress
+        $res.AddHeader('Cache-Control', 'no-store')
+        Send $res ([Text.Encoding]::UTF8.GetBytes($json)) 'application/json; charset=utf-8'
+      } elseif ($path -eq '/photos/img') {
+        Update-List
+        $id = [string]$req.QueryString['id']; $src = $state.map[$id]
+        if (-not $src -or -not (Test-Path -LiteralPath $src)) { $res.StatusCode = 404 }
+        else {
+          $fi = Get-Item -LiteralPath $src
+          $dst = Join-Path $cache ($id + '-' + $fi.LastWriteTimeUtc.Ticks + '-' + $fi.Length + '.jpg')
+          if (-not (Test-Path -LiteralPath $dst)) { New-TvCopy $src $dst }
+          $res.AddHeader('Cache-Control', 'max-age=86400')
+          Send $res ([IO.File]::ReadAllBytes($dst)) 'image/jpeg'
+        }
+      } else { $res.StatusCode = 404 }
+    } catch {
+      try { $res.StatusCode = 500 } catch { }
+      PNote ('problem with ' + $req.Url.PathAndQuery + ': ' + $_.Exception.Message)
+    } finally { try { $res.Close() } catch { } }
+  }
+}
+function Start-PhotoServer {
+  if ($script:photo -and -not $script:photo.Handle.IsCompleted) { return }   # running: it reads the folder setting itself
+  if ($script:photo) { try { $script:photo.PS.Dispose() } catch { } }
+  New-Item -ItemType Directory -Force -Path $PhotoDir | Out-Null
+  $ps = [PowerShell]::Create()
+  [void]$ps.AddScript($PhotoServerScript).AddArgument($PhotoPort).AddArgument($PhotoDir).AddArgument($script:photoShared)
+  $script:photo = @{ PS = $ps; Handle = $ps.BeginInvoke() }
+}
+function Stop-PhotoServer { try { if ($script:photoShared.L) { $script:photoShared.L.Stop(); $script:photoShared.L = $null } } catch { } }
+function Test-PhotoAccess { $o = (& netsh http show urlacl url=$PhotoUrl 2>$null) | Out-String; return $o -match [regex]::Escape(":$PhotoPort/photos/") }
+function Get-PhotoFolder { try { if (Test-Path $PhotoCfg) { return [string](Get-Content -Raw -LiteralPath $PhotoCfg | ConvertFrom-Json).folder } } catch { }; return '' }
+function Choose-PhotoFolder {
+  $d = New-Object System.Windows.Forms.FolderBrowserDialog
+  $d.Description = 'Choose the folder of photos for the TV slideshows. Folders inside it are included.'
+  $d.ShowNewFolderButton = $false
+  $cur = Get-PhotoFolder; if ($cur -and (Test-Path -LiteralPath $cur)) { $d.SelectedPath = $cur }
+  if ($d.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return }
+  New-Item -ItemType Directory -Force -Path $PhotoDir | Out-Null
+  Set-Content -LiteralPath $PhotoCfg -Value (ConvertTo-Json -InputObject @{ folder = $d.SelectedPath } -Compress) -Encoding UTF8
+  if (-not (Test-PhotoAccess)) {
+    [void][System.Windows.Forms.MessageBox]::Show("Windows will ask for permission once, so the TVs can reach the photos (port $PhotoPort, home network only).", 'TV photos')
+    $cmd = "netsh http add urlacl url=$PhotoUrl sddl=D:(A;;GX;;;WD); " +
+      "netsh advfirewall firewall delete rule name=`"LMS Monitor TV photos`"; " +
+      "netsh advfirewall firewall add rule name=`"LMS Monitor TV photos`" dir=in action=allow protocol=TCP localport=$PhotoPort remoteip=localsubnet profile=any"
+    $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($cmd))
+    try { Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" | Out-Null } catch { return }
+  }
+  Start-PhotoServer
+  $n = $null
+  for ($i = 0; $i -lt 30 -and $null -eq $n; $i++) {
+    Start-Sleep -Milliseconds 700
+    try { $n = (Invoke-RestMethod -Uri "http://localhost:$PhotoPort/photos/list" -TimeoutSec 60 -UseBasicParsing).count } catch { }
+  }
+  if ($null -eq $n) { [void][System.Windows.Forms.MessageBox]::Show("The photo sharing didn't start. Details are in C:\ProgramData\LMS-Monitor\photos.log.", 'TV photos'); return }
+  [void][System.Windows.Forms.MessageBox]::Show("Found $n photos in`n$($d.SelectedPath)`n`nOn the phone remote: TV screens, pick a TV, When nothing plays: Photo slideshow.", 'TV photos')
 }
 
 # ---- Admin actions (Windows asks for permission each time) ---------------------------------------
@@ -522,6 +663,7 @@ $miScanLists = $miScan.DropDownItems.Add('Playlists only'); $miScanLists.Add_Cli
 [void]$miScan.DropDownItems.Add('-')
 $miScanAll = $miScan.DropDownItems.Add('Clear and rescan everything (slow)...'); $miScanAll.Add_Click({ Start-Scan @('wipecache') 'clear and rescan everything' })
 [void]$menu.Items.Add($miScan)
+$miPhotos = $menu.Items.Add('TV photos folder...'); $miPhotos.Add_Click({ Choose-PhotoFolder })
 $miSelfUpdate = $menu.Items.Add('Update this monitor...'); $miSelfUpdate.Add_Click({ Update-Monitor })
 [void]$menu.Items.Add('-')
 $miRestart = $menu.Items.Add('Restart LMS'); $miRestart.Add_Click({ Restart-Lms })
@@ -641,9 +783,11 @@ $timer.Add_Tick({ Finish-Check; Start-Check })
 $timer.Start()
 $s0 = Find-LmsService; if ($s0) { $script:svcName = $s0.Name }
 Start-Check -Force
+if (Get-PhotoFolder) { Start-PhotoServer }
 
 $ctx = New-Object System.Windows.Forms.ApplicationContext
 [System.Windows.Forms.Application]::Run($ctx)
+Stop-PhotoServer
 $tray.Visible = $false
 $tray.Dispose()
 $script:mutex.ReleaseMutex()

@@ -65,3 +65,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 .mode-big .np { padding: 0; }
 .mode-big .left { position: fixed; inset: 0; display: block; }
 .mode-big .art { position: fixed; top: 0; left: 50%; transform: translateX(-50%); width: min(100vh, 100vw); height: min(100vh, 100vw); max-width: none; border-radius: 0; box-shadow: 0 0 6vw rgba(0,0,0,.6); }
+
+/* Photos when nothing is playing: full screen, fading from one to the next, the time small in a corner (optional) */
+.photos { position: fixed; inset: 0; background: #000; z-index: 2; }
+.photos .ph { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity 1.5s ease; }
+.photos .ph.on { opacity: 1; }
+.pclock { position: absolute; right: 3vw; bottom: 3vh; font-size: 3.2vw; font-weight: 300; color: #fff; text-shadow: 0 .2vw 1.2vw rgba(0,0,0,.8); }
+.idle .pnote { color: #f5b74f; }

@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.9.9).
+/* Home Music remote for Lyrion Music Server (version 2.10.0).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -1867,6 +1867,17 @@
   // ---- TV screens: each TV (tv.html) shows one room; the phone picks the room and what it shows ---------------
   // House-wide list in LMS pref plugin.homeremote:tvs: [{ id, name, room: player id or '', mode, flash }].
   // A TV adds itself the first time it opens; every change here re-reads the list first so nothing else is lost.
+  // When nothing plays: the clock, or photos from the folder the LMS Monitor on the PC shares.
+  function tvIdleFields(t) {
+    var idle = t.idle === 'photos' ? 'photos' : 'clock', secs = Number(t.secs) || 20, clock = t.clock !== false;
+    function opt(v, label, cur) { return '<option value="' + v + '"' + (String(v) === String(cur) ? ' selected' : '') + '>' + label + '</option>'; }
+    var html = '<label class="field">When nothing plays<select data-tvset="idle">' + opt('clock', 'Clock', idle) + opt('photos', 'Photo slideshow', idle) + '</select></label>';
+    if (idle === 'photos') {
+      html += '<label class="field">Each photo<select data-tvset="secs">' + opt(10, '10 seconds', secs) + opt(20, '20 seconds', secs) + opt(60, '1 minute', secs) + '</select></label>' +
+        '<label class="field">Time on the photos<select data-tvset="clock">' + opt('1', 'Show', clock ? '1' : '0') + opt('0', 'Hide', clock ? '1' : '0') + '</select></label>';
+    }
+    return html;
+  }
   var TV_MODES = [{ id: 'cover', label: 'Cover' }, { id: 'lyrics', label: 'Lyrics' }, { id: 'only', label: 'Lyrics only' }];
   var tvRemoveArmed = null;
   function readTvs() { return rpc('', ['pref', TVS_PREF, '?']).then(function (r) { var v = parsePref(r); return Array.isArray(v) ? v.filter(function (t) { return t && t.id; }) : []; }); }
@@ -1906,6 +1917,7 @@
           var label = m.id === 'cover' && mode === 'big' ? 'Big cover' : m.label;
           return '<button type="button" class="btn' + (on ? ' on' : '') + '" data-tvmode="' + m.id + '">' + label + '</button>';
         }).join('') + '</div>' +
+        tvIdleFields(t) +
         '<div class="actions"><button class="btn" type="button" data-tvflash="1">Identify</button><button class="btn" type="button" data-tvremove="1">' + (tvRemoveArmed === t.id ? 'Tap again to remove' : 'Remove') + '</button></div>' +
         '</div>';
     });
@@ -1927,6 +1939,12 @@
         b.onclick = function () {
           var m = b.dataset.tvmode;
           save(function (t) { var cur = t.mode || 'lyrics'; t.mode = m === 'cover' ? (cur === 'cover' ? 'big' : 'cover') : m; return t; });
+        };
+      });
+      Array.prototype.forEach.call(row.querySelectorAll('[data-tvset]'), function (sel) {
+        sel.onchange = function () {
+          var k = sel.dataset.tvset, v = sel.value;
+          save(function (t) { t[k] = k === 'secs' ? Number(v) : k === 'clock' ? v === '1' : v; return t; });
         };
       });
       row.querySelector('[data-tvflash]').onclick = function () {
