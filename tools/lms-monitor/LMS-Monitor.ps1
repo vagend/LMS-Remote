@@ -23,7 +23,7 @@ if (-not $script:mutex.WaitOne(0)) { exit }
 $Port = 9000
 $CheckEverySec = 10
 $HungAfterSec = 180
-$MonitorVersion = '2026.12.28'   # shown at the bottom of the menu; change with every monitor update
+$MonitorVersion = '2026.12.29'   # shown at the bottom of the menu; change with every monitor update
 $WebUrl = "http://localhost:$Port/"
 # Long addresses only: the remote has no server-side code (no /remote or /tv short addresses) since 2.6.2
 $RemoteUrl = "http://localhost:$Port/plugins/HomeRemote/html/index.html"
@@ -114,19 +114,51 @@ $CheckScript = {
       $now = [int][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
       $playing = @{}
       $pl = Rpc @('', @('players', '0', '99'))
+      $ctxAll = $null
       foreach ($p in @($pl.players_loop)) {
         if (-not $p -or [int]$p.connected -ne 1 -or [int]$p.isplaying -ne 1) { continue }
-        $st = Rpc @([string]$p.playerid, @('status', '-', '1', 'tags:alKucd'))
+        $plid = [string]$p.playerid
+        $st = Rpc @($plid, @('status', '-', '1', 'tags:alKucde'))
         if ([string]$st.mode -ne 'play') { continue }
         $song = @($st.playlist_loop)[0]
         if (-not $song -or -not $song.url) { continue }
-        $u = [string]$song.url
-        if (-not $playing.ContainsKey($u)) {
-          $art = [string]$song.artwork_url
-          $playing[$u] = @{ url = $u; title = [string]$song.title; artist = [string]$song.artist; album = [string]$song.album;
-                            art = $art; coverid = [string]$song.coverid; duration = [double]$song.duration; rooms = @(); t = $now }
+        $tracks = [int]$st.playlist_tracks
+        # What was started: an album or playlist is noted as one entry, a single song as the song.
+        # 1. an album or playlist the phone remote started (it notes it in pref plugin.homeremote:nowctx),
+        #    still the same queue (same number of songs)
+        if ($null -eq $ctxAll) {
+          $ctxAll = @{}
+          try { $c = Rpc @('', @('pref', 'plugin.homeremote:nowctx', '?')); if ($c -and $c._p2) { $o = ConvertFrom-Json ([string]$c._p2); foreach ($pp in $o.PSObject.Properties) { $ctxAll[$pp.Name] = $pp.Value } } } catch { }
         }
-        if ($playing[$u].rooms -notcontains [string]$p.name) { $playing[$u].rooms += [string]$p.name }
+        $e = $null
+        $cx = $ctxAll[$plid]
+        if ($cx -and $cx.uri -and [int]$cx.tracks -eq $tracks -and ($now - [int]$cx.t) -lt 43200) {
+          $e = @{ kind = [string]$cx.kind; url = [string]$cx.uri; title = [string]$cx.title; artist = [string]$cx.artist; art = [string]$cx.art; coverid = '';
+                  src = [string]$cx.src; play = @('playlist', 'play', [string]$cx.uri, [string]$cx.title) }
+        }
+        # 2. a saved LMS playlist
+        if (-not $e -and $st.playlist_id -and $st.playlist_name) {
+          $e = @{ kind = 'playlist'; url = 'playlist:' + [string]$st.playlist_id; title = [string]$st.playlist_name; artist = ''; art = [string]$song.artwork_url; coverid = [string]$song.coverid;
+                  src = 'mine'; play = @('playlistcontrol', 'cmd:load', ('playlist_id:' + [string]$st.playlist_id)) }
+        }
+        # 3. a whole album from the library: every song in the queue is from the same album
+        if (-not $e -and $tracks -ge 2 -and $tracks -le 200 -and $song.album_id) {
+          $q = Rpc @($plid, @('status', '0', '200', 'tags:e'))
+          $ids = @(@($q.playlist_loop) | ForEach-Object { [string]$_.album_id } | Select-Object -Unique)
+          if ($ids.Count -eq 1 -and $ids[0]) {
+            $e = @{ kind = 'album'; url = 'album:' + $ids[0]; title = [string]$song.album; artist = [string]$song.artist; art = [string]$song.artwork_url; coverid = [string]$song.coverid;
+                    src = 'mine'; play = @('playlistcontrol', 'cmd:load', ('album_id:' + $ids[0])) }
+          }
+        }
+        # 4. otherwise the song itself
+        if (-not $e) {
+          $u = [string]$song.url
+          $e = @{ kind = 'song'; url = $u; title = [string]$song.title; artist = [string]$song.artist; album = [string]$song.album; art = [string]$song.artwork_url; coverid = [string]$song.coverid;
+                  duration = [double]$song.duration; src = $(if ($u -match '^spotify:') { 'spotify' } else { 'mine' }) }
+        }
+        $key = $e.url
+        if (-not $playing.ContainsKey($key)) { $e.rooms = @(); $e.t = $now; $playing[$key] = $e }
+        if ($playing[$key].rooms -notcontains [string]$p.name) { $playing[$key].rooms += [string]$p.name }
       }
       if ($playing.Count -gt 0) {
         $old = @()
@@ -157,7 +189,7 @@ $CheckScript = {
           $json = ConvertTo-Json -InputObject @($list) -Depth 4 -Compress
           [void](Rpc @('', @('pref', 'plugin.homeremote:history', $json)))
           $first = $list[0]
-          HNote ('saved ' + $list.Count + ' songs; newest: ' + [string]$first.title + ' - ' + [string]$first.artist + ' in ' + (@($first.rooms) -join ', '))
+          HNote ('saved ' + $list.Count + ' entries; newest: ' + [string]$first.title + ' - ' + [string]$first.artist + ' in ' + (@($first.rooms) -join ', '))
         }
       }
     } catch { HNote ('problem: ' + $_.Exception.Message + ' (line ' + $_.InvocationInfo.ScriptLineNumber + ')') }

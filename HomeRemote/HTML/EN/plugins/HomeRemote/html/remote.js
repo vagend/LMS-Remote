@@ -1,4 +1,4 @@
-/* Home Music remote for Lyrion Music Server (version 2.9.8).
+/* Home Music remote for Lyrion Music Server (version 2.9.9).
  * Talks to LMS's JSON-RPC interface on the same server (/jsonrpc.js). Every command below was checked
  * against the LMS / Spotty source: serverstatus, status, play, pause, stop, time, playlist index|shuffle|repeat,
  * mixer volume|muting, sync, artists, albums, titles, genres, search params, playlistcontrol, playlists,
@@ -60,28 +60,67 @@
   function histCover(h, size) { return !histCoverOk(h) ? '' : coverFor({ artwork_url: h.art, coverid: h.coverid, url: h.url }, '', size, h.title); }
   function histCoverOk(h) { return !!(h.art || (h.coverid && !/^-/.test(String(h.coverid)))); }
   // Play one remembered song, or all of them from that song on.
+  // An entry is a song, or an album / playlist (h.play = the LMS command that loads it again).
+  function histIsSp(h) { return h.src ? h.src === 'spotify' : isSpUrl(h.url); }
+  function histKind(h) { return h.kind === 'album' ? 'Album' : h.kind === 'playlist' ? 'Playlist' : h.kind === 'artist' ? 'Artist' : ''; }
+  function histCmd(h, add) {
+    var c = h.play && h.play.length ? h.play.slice() : ['playlist', 'play', h.url, h.title || ''];
+    if (add) { if (c[0] === 'playlist') { c[1] = 'add'; } else if (c[0] === 'playlistcontrol') { c[1] = 'cmd:add'; } }
+    return c;
+  }
   function playHistory(list, i, all) {
     var h = list[i]; if (!h) { return; }
-    var cmds = [['playlist', 'shuffle', 0], ['playlist', 'play', h.url, h.title || '']];
-    if (all) { list.slice(i + 1).forEach(function (x) { cmds.push(['playlist', 'add', x.url, x.title || '']); }); }
-    return playTo(cmds, 'Playing ' + (all && list.length - i > 1 ? 'recently played songs' : (h.title || 'that song')));
+    var cmds = [['playlist', 'shuffle', 0], histCmd(h, false)];
+    if (all) { list.slice(i + 1).forEach(function (x) { cmds.push(histCmd(x, true)); }); }
+    return playTo(cmds, 'Playing ' + (all && list.length - i > 1 ? 'recently played' : (h.title || 'that')));
+  }
+  function histSub(h) {
+    var where = agoText(h.t) + ((h.rooms || []).length ? ' in ' + h.rooms.join(', ') : '');
+    return [histKind(h), h.artist, where].filter(Boolean).join(' · ');
+  }
+  // Spotify: when an album or playlist is started from its page, note its Spotify address for the LMS Monitor,
+  // which then lists the album or playlist under Recently played instead of each song. LMS only gives the
+  // address in its menu format, so the page is looked up in its parent list.
+  var NOWCTX_PREF = 'plugin.homeremote:nowctx';
+  function spNoteContext() {
+    var path = state.spotifyPath.slice(), last = path[path.length - 1];
+    if (!last || last.id === '__recent' || last.raw === 'search') { return; }
+    var parent = path[path.length - 2], pid = spotifyPlayer(), rooms = state.target ? state.target.rooms.slice() : [];
+    if (!pid || !rooms.length) { return; }
+    rpc(pid, ['spotty', 'items', 0, 500, 'menu:1'].concat(parent ? ['item_id:' + parent.id] : [])).then(function (r) {
+      var it = (r.item_loop || []).filter(function (x) { return String(x.text || '').split('\n')[0] === last.raw; })[0];
+      var pp = it && it.presetParams, uri = pp && pp.favorites_url;
+      var kind = /^spotify:album:/.test(uri || '') ? 'album' : /^spotify:(user:[^:]+:)?playlist:/.test(uri || '') ? 'playlist' : /^spotify:artist:/.test(uri || '') ? 'artist' : '';
+      if (!kind) { return; }
+      var lines = String(it.text || '').split('\n');
+      var ctx = { kind: kind, uri: uri, title: last.name, artist: kind === 'album' ? (lines[1] || '') : '', art: pp.icon ? imgUrl(pp.icon) : (it.icon ? imgUrl(it.icon) : ''), src: 'spotify' };
+      // wait for LMS to finish loading the queue, then note how many songs it holds
+      return new Promise(function (ok) { setTimeout(ok, 3000); }).then(function () { return rpc(rooms[0], ['status', '-', 1]); }).then(function (st) {
+        ctx.tracks = Number(st.playlist_tracks) || 0; ctx.t = Math.floor(Date.now() / 1000);
+        return rpc('', ['pref', NOWCTX_PREF, '?']).then(function (pr) {
+          var all = {}; try { all = JSON.parse(pr._p2 || '{}') || {}; } catch (e) { all = {}; }
+          rooms.forEach(function (id) { all[id] = ctx; });
+          return rpc('', ['pref', NOWCTX_PREF, JSON.stringify(all)]);
+        });
+      });
+    }).catch(function () { /* optional */ });
   }
   function renderRecent(spotify) {
     var my = spSeq;
     $('spotifyBody').innerHTML = '<p class="empty">Loading…</p>';
     loadHistory().then(function (all) {
       if (my !== spSeq) { return; }
-      var list = all.filter(function (h) { return isSpUrl(h.url); });
+      var list = all.filter(histIsSp);
       state.histShown = list;
       var html = '<div class="ptitle">Recently played</div>';
       if (!list.length) {
         $('spotifyBody').innerHTML = html + '<p class="empty">Nothing yet. Songs show up here once they have played in any room. The LMS Monitor on the PC keeps this list, so it has to be running (version 2026.12.25 or newer).</p>';
         return;
       }
-      html += '<p class="psub">' + list.length + (list.length === 1 ? ' song' : ' songs') + ', newest first, from every room</p>';
+      html += '<p class="psub">Newest first, from every room. Albums and playlists show as one entry.</p>';
       html += '<div class="btn-row"><button class="btn primary" type="button" data-rpall="0">▶ Play all</button></div>';
       html += '<ul class="list">' + list.map(function (h, i) {
-        return row('data-rplay="' + i + '"', esc(h.title || h.url), esc([h.artist, agoText(h.t) + ((h.rooms || []).length ? ' in ' + h.rooms.join(', ') : '')].filter(Boolean).join(' · ')), thumbImg(histCover(h, 100)));
+        return row('data-rplay="' + i + '"', esc(h.title || h.url), esc(histSub(h)), thumbImg(histCover(h, 100)));
       }).join('') + '</ul>';
       $('spotifyBody').innerHTML = html;
       spRestore(state.spotifyPath[state.spotifyPath.length - 1]);
@@ -1215,13 +1254,13 @@
   }
   function loadRecentShelf() {
     loadHistory().then(function (all) {
-      var list = all.filter(function (h) { return !isSpUrl(h.url); }).slice(0, 20);
+      var list = all.filter(function (h) { return !histIsSp(h); }).slice(0, 20);
       state.histMine = list;
       $('shRecentWrap').hidden = !list.length;
       $('shRecent').innerHTML = list.map(function (h, i) {
         var src = histCover(h, 300);
         return '<button class="alb" type="button" data-rmine="' + i + '">' + (src ? '<img class="c" loading="lazy" alt="" src="' + esc(src) + '" onerror="this.outerHTML=\'<span class=&quot;c&quot;></span>\'">' : '<span class="c"></span>') +
-          '<div class="t">' + esc(h.title || '') + '</div><div class="a">' + esc(h.artist || '') + ' · ' + esc(agoText(h.t)) + '</div></button>';
+          '<div class="t">' + esc(h.title || '') + '</div><div class="a">' + esc([histKind(h), h.artist, agoText(h.t)].filter(Boolean).join(' · ')) + '</div></button>';
       }).join('');
     });
   }
@@ -1575,7 +1614,7 @@
       }
       html += '<ul class="list" id="spList">';
       if (!itemId) {
-        var rp = (state.history || []).filter(function (h) { return isSpUrl(h.url); })[0];
+        var rp = (state.history || []).filter(histIsSp)[0];
         html += row('data-sp="__recent" data-name="Recently played" data-raw="recent" data-opens="1" data-songlist="0" data-audio="0"', 'Recently played',
           rp ? esc('Last: ' + (rp.title || '') + (rp.artist ? ' · ' + rp.artist : '')) : 'Songs played in any room',
           rp && histCoverOk(rp) ? thumbImg(histCover(rp, 100)) : '<span class="thumb" style="background:linear-gradient(135deg,#1db954,#0b3d20);display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px">↺</span>', true);
@@ -1709,15 +1748,15 @@
     }
     if (d.rplay !== undefined) { return playHistory(state.histShown || [], Number(d.rplay), false); }
     if (d.rpall !== undefined) { return playHistory(state.histShown || [], 0, true); }
-    if (d.spplay) { return playTo([spCmd(last.id), ['playlist', 'shuffle', 0]], 'Playing ' + last.name); }
+    if (d.spplay) { return playTo([spCmd(last.id), ['playlist', 'shuffle', 0]], 'Playing ' + last.name).then(spNoteContext); }
     if (d.spnext) { var c1 = spCmd(last.id); c1[2] = 'insert'; return playTo([c1], 'Plays next'); }
     if (d.spadd) { var c2 = spCmd(last.id); c2[2] = 'add'; return playTo([c2], 'Added to the queue'); }
     // shuffle on before loading, so the first song is random too (after loading, LMS keeps the first song first)
-    if (d.spshuffle) { return playTo([['playlist', 'shuffle', 1], spCmd(last.id)], 'Shuffling ' + last.name); }
+    if (d.spshuffle) { return playTo([['playlist', 'shuffle', 1], spCmd(last.id)], 'Shuffling ' + last.name).then(spNoteContext); }
     // a song: LMS plays the whole list starting at this song (touch-to-play); shuffle off first so the order is the list's
     if (d.sptrack !== undefined) {
       var t = state.spSongs[Number(d.sptrack)];
-      return playTo([['playlist', 'shuffle', 0], spCmd(t.id, ['touchToPlay:1'])], 'Playing ' + spSongParts(t).title);
+      return playTo([['playlist', 'shuffle', 0], spCmd(t.id, ['touchToPlay:1'])], 'Playing ' + spSongParts(t).title).then(spNoteContext);
     }
     if (!d.sp) { return; }
     if (d.opens === '1' || d.songlist === '1') {
