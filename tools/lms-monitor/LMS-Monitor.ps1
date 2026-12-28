@@ -23,7 +23,7 @@ if (-not $script:mutex.WaitOne(0)) { exit }
 $Port = 9000
 $CheckEverySec = 10
 $HungAfterSec = 180
-$MonitorVersion = '2026.12.30'   # shown at the bottom of the menu; change with every monitor update
+$MonitorVersion = '2026.12.31'   # shown at the bottom of the menu; change with every monitor update
 $WebUrl = "http://localhost:$Port/"
 # Long addresses only: the remote has no server-side code (no /remote or /tv short addresses) since 2.6.2
 $RemoteUrl = "http://localhost:$Port/plugins/HomeRemote/html/index.html"
@@ -358,7 +358,11 @@ function Start-PhotoServer {
 function Stop-PhotoServer { try { if ($script:photoShared.L) { $script:photoShared.L.Stop(); $script:photoShared.L = $null } } catch { } }
 function Test-PhotoAccess { $o = (& netsh http show urlacl url=$PhotoUrl 2>$null) | Out-String; return $o -match [regex]::Escape(":$PhotoPort/photos/") }
 function Get-PhotoFolder { try { if (Test-Path $PhotoCfg) { return [string](Get-Content -Raw -LiteralPath $PhotoCfg | ConvertFrom-Json).folder } } catch { }; return '' }
+# Choosing the folder never waits in the menu: Windows' permission step and the first count of the photos
+# run in the background (Step-PhotoSetup, called by the timer every second), and a message says the result.
+$script:photoSetup = $null
 function Choose-PhotoFolder {
+  if ($script:photoSetup) { [void][System.Windows.Forms.MessageBox]::Show('Still setting up the photo folder. A message will say when it is ready.', 'TV photos'); return }
   $d = New-Object System.Windows.Forms.FolderBrowserDialog
   $d.Description = 'Choose the folder of photos for the TV slideshows. Folders inside it are included.'
   $d.ShowNewFolderButton = $false
@@ -366,22 +370,46 @@ function Choose-PhotoFolder {
   if ($d.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return }
   New-Item -ItemType Directory -Force -Path $PhotoDir | Out-Null
   Set-Content -LiteralPath $PhotoCfg -Value (ConvertTo-Json -InputObject @{ folder = $d.SelectedPath } -Compress) -Encoding UTF8
+  $script:photoSetup = @{ stage = 'count'; since = Get-Date; folder = $d.SelectedPath; job = $null }
   if (-not (Test-PhotoAccess)) {
-    [void][System.Windows.Forms.MessageBox]::Show("Windows will ask for permission once, so the TVs can reach the photos (port $PhotoPort, home network only).", 'TV photos')
+    [void][System.Windows.Forms.MessageBox]::Show("Windows will ask for permission once, so the TVs can reach the photos (port $PhotoPort, home network only). Click Yes on Windows' question.", 'TV photos')
     $cmd = "netsh http add urlacl url=$PhotoUrl sddl=D:(A;;GX;;;WD); " +
       "netsh advfirewall firewall delete rule name=`"LMS Monitor TV photos`"; " +
       "netsh advfirewall firewall add rule name=`"LMS Monitor TV photos`" dir=in action=allow protocol=TCP localport=$PhotoPort remoteip=localsubnet profile=any"
-    $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($cmd))
-    try { Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" | Out-Null } catch { return }
+    if (-not (Invoke-Elevated $cmd)) { $script:photoSetup = $null; return }   # you said No
+    $script:photoSetup.stage = 'access'
   }
-  Start-PhotoServer
-  $n = $null
-  for ($i = 0; $i -lt 30 -and $null -eq $n; $i++) {
-    Start-Sleep -Milliseconds 700
-    try { $n = (Invoke-RestMethod -Uri "http://localhost:$PhotoPort/photos/list" -TimeoutSec 60 -UseBasicParsing).count } catch { }
+}
+function Start-PhotoCount {
+  $ps = [PowerShell]::Create()
+  [void]$ps.AddScript({
+    param($Port)
+    for ($i = 0; $i -lt 60; $i++) {
+      Start-Sleep -Seconds 2
+      try { return [int](Invoke-RestMethod -Uri "http://localhost:$Port/photos/list" -TimeoutSec 300 -UseBasicParsing).count } catch { }
+    }
+    return -1
+  }).AddArgument($PhotoPort)
+  $script:photoSetup.job = @{ PS = $ps; Handle = $ps.BeginInvoke() }
+}
+function Step-PhotoSetup {
+  $ps = $script:photoSetup; if (-not $ps) { return }
+  if ($ps.stage -eq 'access') {
+    if (Test-PhotoAccess) { $ps.stage = 'count' }
+    elseif (((Get-Date) - $ps.since).TotalMinutes -gt 3) {
+      $script:photoSetup = $null
+      [void][System.Windows.Forms.MessageBox]::Show("Windows didn't finish the permission step, so the TVs can't reach the photos yet. Choose TV photos folder... again to try once more.", 'TV photos')
+    }
+    return
   }
-  if ($null -eq $n) { [void][System.Windows.Forms.MessageBox]::Show("The photo sharing didn't start. Details are in C:\ProgramData\LMS-Monitor\photos.log.", 'TV photos'); return }
-  [void][System.Windows.Forms.MessageBox]::Show("Found $n photos in`n$($d.SelectedPath)`n`nOn the phone remote: TV screens, pick a TV, When nothing plays: Photo slideshow.", 'TV photos')
+  if ($ps.stage -eq 'count' -and -not $ps.job) { Start-PhotoServer; Start-PhotoCount; return }
+  if ($ps.job -and $ps.job.Handle.IsCompleted) {
+    $n = -1; try { $n = [int]($ps.job.PS.EndInvoke($ps.job.Handle) | Select-Object -Last 1) } catch { }
+    try { $ps.job.PS.Dispose() } catch { }
+    $script:photoSetup = $null   # before the message: the timer keeps ticking while it is open
+    if ($n -lt 0) { [void][System.Windows.Forms.MessageBox]::Show("The photo sharing didn't start. Details are in C:\ProgramData\LMS-Monitor\photos.log.", 'TV photos'); return }
+    [void][System.Windows.Forms.MessageBox]::Show("Found $n photos in`n$($ps.folder)`n`nOn the phone remote: TV screens, pick a TV, When nothing plays: Photo slideshow.", 'TV photos')
+  }
 }
 
 # ---- Admin actions (Windows asks for permission each time) ---------------------------------------
@@ -779,7 +807,7 @@ function Finish-Check {
 
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 1000
-$timer.Add_Tick({ Finish-Check; Start-Check })
+$timer.Add_Tick({ Finish-Check; Start-Check; Step-PhotoSetup })
 $timer.Start()
 $s0 = Find-LmsService; if ($s0) { $script:svcName = $s0.Name }
 Start-Check -Force
