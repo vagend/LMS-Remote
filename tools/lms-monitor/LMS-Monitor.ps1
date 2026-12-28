@@ -23,7 +23,7 @@ if (-not $script:mutex.WaitOne(0)) { exit }
 $Port = 9000
 $CheckEverySec = 10
 $HungAfterSec = 180
-$MonitorVersion = '2027.01.02'   # shown at the bottom of the menu; change with every monitor update
+$MonitorVersion = '2027.01.03'   # shown at the bottom of the menu; change with every monitor update
 $WebUrl = "http://localhost:$Port/"
 # Long addresses only: the remote has no server-side code (no /remote or /tv short addresses) since 2.6.2
 $RemoteUrl = "http://localhost:$Port/plugins/HomeRemote/html/index.html"
@@ -412,8 +412,18 @@ function Start-PhotoCount {
   }).AddArgument($PhotoPort)
   $script:photoSetup.job = @{ PS = $ps; Handle = $ps.BeginInvoke() }
 }
+$script:photoRetryAt = [datetime]::MinValue
 function Step-PhotoSetup {
-  $ps = $script:photoSetup; if (-not $ps) { return }
+  $ps = $script:photoSetup
+  if (-not $ps) {
+    # a photo folder is set but the photo server isn't running (it couldn't start, for example while Windows was
+    # still reserving the port): try again once a minute
+    if (((Get-Date) - $script:photoRetryAt).TotalSeconds -ge 60) {
+      $script:photoRetryAt = Get-Date
+      if ((-not $script:photo -or $script:photo.Handle.IsCompleted) -and (Get-PhotoFolder)) { Start-PhotoServer }
+    }
+    return
+  }
   if ($ps.stage -eq 'access') {
     if (Test-PhotoAccess) { PhotoLog 'Windows permission step done: port reserved'; $ps.stage = 'count' }
     elseif (((Get-Date) - $ps.since).TotalMinutes -gt 3) {
