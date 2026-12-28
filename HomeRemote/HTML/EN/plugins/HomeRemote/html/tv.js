@@ -37,7 +37,7 @@
     '  <div class="lyr" id="lyr"><div class="lyr-in" id="lyrIn"></div></div>' +
     '  <div class="mini" id="mini"><span id="miniSrc"></span> <b id="miniTitle"></b> <span id="miniArtist"></span></div>' +
     '</main>' +
-    '<div class="photos" id="photos" hidden><img class="ph" id="phA" alt=""><img class="ph" id="phB" alt=""><div class="pclock" id="pclock"></div></div>' +
+    '<div class="photos" id="photos" hidden><div class="ph" id="phA"><div class="pbg"></div><img alt=""></div><div class="ph" id="phB"><div class="pbg"></div><img alt=""></div><div class="pclock" id="pclock"></div></div>' +
     '<div class="where" id="where"></div>' +
     '<div class="flash" id="flash" hidden></div>' +
     '<div class="status" id="status"></div>';
@@ -154,7 +154,13 @@
     var id = ph.order[ph.i++], back = ph.front === 'phA' ? 'phB' : 'phA', img = new Image();
     ph.at = Date.now();
     img.onload = function () {
-      $(back).src = img.src; $(back).classList.add('on'); $(ph.front).classList.remove('on'); ph.front = back;
+      // landscape photos fill the screen (zoomed in, edges trimmed); portrait and square ones are shown whole
+      // on a blurred copy of themselves
+      var slot = $(back), wide = img.naturalWidth / Math.max(1, img.naturalHeight) >= 1.2;
+      slot.querySelector('img').src = img.src;
+      slot.querySelector('.pbg').style.backgroundImage = wide ? '' : 'url(\'' + img.src + '\')';
+      slot.classList.toggle('fill', wide);
+      slot.classList.add('on'); $(ph.front).classList.remove('on'); ph.front = back;
     };
     img.onerror = function () { ph.at = 0; };   // skip a photo that can't be read
     img.src = photoBase() + 'img?id=' + encodeURIComponent(id);
