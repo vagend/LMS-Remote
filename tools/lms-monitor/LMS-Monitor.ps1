@@ -23,7 +23,7 @@ if (-not $script:mutex.WaitOne(0)) { exit }
 $Port = 9000
 $CheckEverySec = 10
 $HungAfterSec = 180
-$MonitorVersion = '2026.12.31'   # shown at the bottom of the menu; change with every monitor update
+$MonitorVersion = '2027.01.01'   # shown at the bottom of the menu; change with every monitor update
 $WebUrl = "http://localhost:$Port/"
 # Long addresses only: the remote has no server-side code (no /remote or /tv short addresses) since 2.6.2
 $RemoteUrl = "http://localhost:$Port/plugins/HomeRemote/html/index.html"
@@ -373,9 +373,12 @@ function Choose-PhotoFolder {
   $script:photoSetup = @{ stage = 'count'; since = Get-Date; folder = $d.SelectedPath; job = $null }
   if (-not (Test-PhotoAccess)) {
     [void][System.Windows.Forms.MessageBox]::Show("Windows will ask for permission once, so the TVs can reach the photos (port $PhotoPort, home network only). Click Yes on Windows' question.", 'TV photos')
-    $cmd = "netsh http add urlacl url=$PhotoUrl sddl=D:(A;;GX;;;WD); " +
+    # the sddl value is quoted: unquoted, PowerShell reads its ; as the end of the command (2026.12.30/31 bug)
+    $plog = Join-Path $PhotoDir 'photos.log'
+    $cmd = "& { 'permission step:'; netsh http add urlacl url=$PhotoUrl 'sddl=D:(A;;GX;;;WD)'; " +
       "netsh advfirewall firewall delete rule name=`"LMS Monitor TV photos`"; " +
-      "netsh advfirewall firewall add rule name=`"LMS Monitor TV photos`" dir=in action=allow protocol=TCP localport=$PhotoPort remoteip=localsubnet profile=any"
+      "netsh advfirewall firewall add rule name=`"LMS Monitor TV photos`" dir=in action=allow protocol=TCP localport=$PhotoPort remoteip=localsubnet profile=any " +
+      "} *>&1 | Out-File -Append -Encoding UTF8 -FilePath '$plog'"
     if (-not (Invoke-Elevated $cmd)) { $script:photoSetup = $null; return }   # you said No
     $script:photoSetup.stage = 'access'
   }
