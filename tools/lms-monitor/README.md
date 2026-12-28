@@ -26,7 +26,7 @@ Click the dot for the menu:
   - What happened is written to `C:\ProgramData\LMS-Monitor\last-action.log`.
   - Stopping LMS from Windows' Services window instead still brings it back a minute later, so use the monitor.
 - **Recent problems...**: the last 60 error and warning lines from `server.log`, with **Copy all** (to paste to Claude) and **Open full log**.
-- **Open log folder**.
+- **Open LMS log folder**.
 - **Restart automatically if LMS crashes**: turns on Windows' own restart-on-crash setting for the LMS service (1 minute after a crash). Asks for permission once.
 - **Start this monitor when Windows starts**: adds or removes a shortcut in your Startup folder.
 
@@ -43,3 +43,7 @@ Click the dot for the menu:
 
 If nothing appears, run this in PowerShell to see the error:
 `powershell -NoProfile -ExecutionPolicy Bypass -File C:\LMS-Monitor\LMS-Monitor.ps1`
+
+## Logs
+
+**Monitor logs** in the menu opens the monitor's own logs in Notepad: **TV photos log**, **Recently played log**, **Restart / start / stop log**, or **Open the folder** (`C:\ProgramData\LMS-Monitor`, a hidden folder you won't find by browsing). **Open LMS log folder** shows LMS's own `server.log`.

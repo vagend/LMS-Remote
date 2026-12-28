@@ -23,7 +23,7 @@ if (-not $script:mutex.WaitOne(0)) { exit }
 $Port = 9000
 $CheckEverySec = 10
 $HungAfterSec = 180
-$MonitorVersion = '2027.01.03'   # shown at the bottom of the menu; change with every monitor update
+$MonitorVersion = '2027.01.04'   # shown at the bottom of the menu; change with every monitor update
 $WebUrl = "http://localhost:$Port/"
 # Long addresses only: the remote has no server-side code (no /remote or /tv short addresses) since 2.6.2
 $RemoteUrl = "http://localhost:$Port/plugins/HomeRemote/html/index.html"
@@ -732,7 +732,19 @@ $miStart = $menu.Items.Add('Start LMS'); $miStart.Add_Click({ Start-Lms })
 $miStop = $menu.Items.Add('Stop LMS'); $miStop.Add_Click({ Stop-Lms })
 [void]$menu.Items.Add('-')
 $miProblems = $menu.Items.Add('Recent problems...'); $miProblems.Add_Click({ Show-Problems })
-$miLogs = $menu.Items.Add('Open log folder'); $miLogs.Add_Click({ $l = Find-LmsLog; if ($l) { Start-Process explorer.exe -ArgumentList ('/select,"' + $l + '"') } })
+$miLogs = $menu.Items.Add('Open LMS log folder'); $miLogs.Add_Click({ $l = Find-LmsLog; if ($l) { Start-Process explorer.exe -ArgumentList ('/select,"' + $l + '"') } })
+# the monitor's own logs live in C:\ProgramData\LMS-Monitor, a hidden folder: open them from here
+function Open-MonitorLog([string]$name) {
+  $f = Join-Path $env:ProgramData ('LMS-Monitor\' + $name)
+  if (Test-Path -LiteralPath $f) { Start-Process notepad.exe -ArgumentList ('"' + $f + '"') }
+  else { [void][System.Windows.Forms.MessageBox]::Show("There is no $name yet: nothing has been written to it.", 'LMS Monitor') }
+}
+$miMonLogs = New-Object System.Windows.Forms.ToolStripMenuItem 'Monitor logs'
+[void]$miMonLogs.DropDownItems.Add('TV photos log').Add_Click({ Open-MonitorLog 'photos.log' })
+[void]$miMonLogs.DropDownItems.Add('Recently played log').Add_Click({ Open-MonitorLog 'recently-played.log' })
+[void]$miMonLogs.DropDownItems.Add('Restart / start / stop log').Add_Click({ Open-MonitorLog 'last-action.log' })
+[void]$miMonLogs.DropDownItems.Add('Open the folder').Add_Click({ $d = Join-Path $env:ProgramData 'LMS-Monitor'; New-Item -ItemType Directory -Force -Path $d | Out-Null; Start-Process explorer.exe -ArgumentList ('"' + $d + '"') })
+[void]$menu.Items.Add($miMonLogs)
 [void]$menu.Items.Add('-')
 $miAuto = New-Object System.Windows.Forms.ToolStripMenuItem 'Restart automatically if LMS crashes'
 $miAuto.Add_Click({ Set-AutoRestart (-not $miAuto.Checked) })
