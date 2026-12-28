@@ -23,7 +23,7 @@ if (-not $script:mutex.WaitOne(0)) { exit }
 $Port = 9000
 $CheckEverySec = 10
 $HungAfterSec = 180
-$MonitorVersion = '2027.01.01'   # shown at the bottom of the menu; change with every monitor update
+$MonitorVersion = '2027.01.02'   # shown at the bottom of the menu; change with every monitor update
 $WebUrl = "http://localhost:$Port/"
 # Long addresses only: the remote has no server-side code (no /remote or /tv short addresses) since 2.6.2
 $RemoteUrl = "http://localhost:$Port/plugins/HomeRemote/html/index.html"
@@ -254,7 +254,6 @@ $script:photo = $null
 $script:photoShared = [hashtable]::Synchronized(@{})
 $PhotoServerScript = {
   param($Port, $Dir, $Shared)
-  Add-Type -AssemblyName System.Drawing
   $cfgPath = Join-Path $Dir 'photos.json'; $cache = Join-Path $Dir 'photo-cache'; $plog = Join-Path $Dir 'photos.log'
   function PNote($t) {
     try {
@@ -262,6 +261,9 @@ $PhotoServerScript = {
       Add-Content -LiteralPath $plog -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  ' + $t) -Encoding UTF8
     } catch { }
   }
+  PNote 'photo server: starting'
+  trap { PNote ('photo server stopped by an error: ' + $_.Exception.Message + ' (line ' + $_.InvocationInfo.ScriptLineNumber + ')'); break }
+  Add-Type -AssemblyName System.Drawing
   New-Item -ItemType Directory -Force -Path $cache | Out-Null
   $state = @{ folder = $null; at = [datetime]::MinValue; ids = @(); map = @{} }
   function Get-Folder { try { if (Test-Path $cfgPath) { return [string](Get-Content -Raw -LiteralPath $cfgPath | ConvertFrom-Json).folder } } catch { }; return '' }
@@ -347,10 +349,22 @@ $PhotoServerScript = {
     } finally { try { $res.Close() } catch { } }
   }
 }
+function PhotoLog($t) {
+  try {
+    New-Item -ItemType Directory -Force -Path $PhotoDir | Out-Null
+    Add-Content -LiteralPath (Join-Path $PhotoDir 'photos.log') -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  ' + $t) -Encoding UTF8
+  } catch { }
+}
+# anything the photo server said before it stopped (errors it could not write itself)
+function Get-PhotoServerErrors {
+  try { if ($script:photo -and $script:photo.Handle.IsCompleted) { return (@($script:photo.PS.Streams.Error) | ForEach-Object { $_.ToString() + ' (line ' + $_.InvocationInfo.ScriptLineNumber + ')' }) -join ' | ' } } catch { }
+  return ''
+}
 function Start-PhotoServer {
   if ($script:photo -and -not $script:photo.Handle.IsCompleted) { return }   # running: it reads the folder setting itself
-  if ($script:photo) { try { $script:photo.PS.Dispose() } catch { } }
+  if ($script:photo) { $err = Get-PhotoServerErrors; if ($err) { PhotoLog ('photo server had stopped: ' + $err) }; try { $script:photo.PS.Dispose() } catch { } }
   New-Item -ItemType Directory -Force -Path $PhotoDir | Out-Null
+  PhotoLog ('monitor ' + $MonitorVersion + ': starting the photo server')
   $ps = [PowerShell]::Create()
   [void]$ps.AddScript($PhotoServerScript).AddArgument($PhotoPort).AddArgument($PhotoDir).AddArgument($script:photoShared)
   $script:photo = @{ PS = $ps; Handle = $ps.BeginInvoke() }
@@ -370,8 +384,11 @@ function Choose-PhotoFolder {
   if ($d.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return }
   New-Item -ItemType Directory -Force -Path $PhotoDir | Out-Null
   Set-Content -LiteralPath $PhotoCfg -Value (ConvertTo-Json -InputObject @{ folder = $d.SelectedPath } -Compress) -Encoding UTF8
+  PhotoLog ('chose photo folder ' + $d.SelectedPath)
   $script:photoSetup = @{ stage = 'count'; since = Get-Date; folder = $d.SelectedPath; job = $null }
-  if (-not (Test-PhotoAccess)) {
+  $acc = Test-PhotoAccess
+  PhotoLog ('port ' + $PhotoPort + ' reserved for the photos: ' + $(if ($acc) { 'yes' } else { 'no, asking Windows' }))
+  if (-not $acc) {
     [void][System.Windows.Forms.MessageBox]::Show("Windows will ask for permission once, so the TVs can reach the photos (port $PhotoPort, home network only). Click Yes on Windows' question.", 'TV photos')
     # the sddl value is quoted: unquoted, PowerShell reads its ; as the end of the command (2026.12.30/31 bug)
     $plog = Join-Path $PhotoDir 'photos.log'
@@ -379,7 +396,7 @@ function Choose-PhotoFolder {
       "netsh advfirewall firewall delete rule name=`"LMS Monitor TV photos`"; " +
       "netsh advfirewall firewall add rule name=`"LMS Monitor TV photos`" dir=in action=allow protocol=TCP localport=$PhotoPort remoteip=localsubnet profile=any " +
       "} *>&1 | Out-File -Append -Encoding UTF8 -FilePath '$plog'"
-    if (-not (Invoke-Elevated $cmd)) { $script:photoSetup = $null; return }   # you said No
+    if (-not (Invoke-Elevated $cmd)) { PhotoLog 'Windows permission: you said No'; $script:photoSetup = $null; return }
     $script:photoSetup.stage = 'access'
   }
 }
@@ -398,8 +415,9 @@ function Start-PhotoCount {
 function Step-PhotoSetup {
   $ps = $script:photoSetup; if (-not $ps) { return }
   if ($ps.stage -eq 'access') {
-    if (Test-PhotoAccess) { $ps.stage = 'count' }
+    if (Test-PhotoAccess) { PhotoLog 'Windows permission step done: port reserved'; $ps.stage = 'count' }
     elseif (((Get-Date) - $ps.since).TotalMinutes -gt 3) {
+      PhotoLog 'Windows permission step: port still not reserved after 3 minutes'
       $script:photoSetup = $null
       [void][System.Windows.Forms.MessageBox]::Show("Windows didn't finish the permission step, so the TVs can't reach the photos yet. Choose TV photos folder... again to try once more.", 'TV photos')
     }
@@ -410,6 +428,8 @@ function Step-PhotoSetup {
     $n = -1; try { $n = [int]($ps.job.PS.EndInvoke($ps.job.Handle) | Select-Object -Last 1) } catch { }
     try { $ps.job.PS.Dispose() } catch { }
     $script:photoSetup = $null   # before the message: the timer keeps ticking while it is open
+    PhotoLog ('photo count: ' + $(if ($n -lt 0) { 'no answer from the photo server' } else { "$n photos" }))
+    if ($n -lt 0) { $err = Get-PhotoServerErrors; if ($err) { PhotoLog ('photo server errors: ' + $err) } }
     if ($n -lt 0) { [void][System.Windows.Forms.MessageBox]::Show("The photo sharing didn't start. Details are in C:\ProgramData\LMS-Monitor\photos.log.", 'TV photos'); return }
     [void][System.Windows.Forms.MessageBox]::Show("Found $n photos in`n$($ps.folder)`n`nOn the phone remote: TV screens, pick a TV, When nothing plays: Photo slideshow.", 'TV photos')
   }
