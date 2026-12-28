@@ -170,7 +170,8 @@
 
   function draw() {
     var on = hasMusic();
-    if (photosWanted() && (!ph.listAt || Date.now() - ph.listAt > 600000)) { loadPhotoList(); }
+    // check again every 10 minutes, or every minute while there are no photos to show
+    if (photosWanted() && (!ph.listAt || Date.now() - ph.listAt > (ph.ok ? 600000 : 60000))) { loadPhotoList(); }
     var photos = !on && photosWanted() && ph.ok, wasPhotos = showingPhotos();
     $('photos').hidden = !photos;
     if (photos && !wasPhotos) { ph.at = 0; photoTick(); }
